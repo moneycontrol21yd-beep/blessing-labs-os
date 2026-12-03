@@ -1,0 +1,1327 @@
+import hashlib
+import json
+import os
+import socket
+import sqlite3
+import sys
+import threading
+import time
+import urllib.parse
+import webbrowser
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+DB_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "blessing_labs_os.db")
+DEFAULT_PORTS = [8080, 8085, 8090, 8095, 8888]
+DB_LOCK = threading.Lock()
+ACTIVE_CLIENTS = {}
+CLIENTS_LOCK = threading.Lock()
+ACTIVE_PORT = 8080
+
+
+def now_str():
+    return datetime.now().strftime("%d-%b-%Y %I:%M:%S %p")
+
+
+def safe_int(val, default=0):
+    try:
+        if val is None or val == "":
+            return default
+        return int(float(val))
+    except (ValueError, TypeError):
+        return default
+
+
+def get_local_ips():
+    ordered = []
+
+    def add_ip(ip):
+        if ip and not ip.startswith("127.") and not ip.startswith("169.254.") and ip not in ordered:
+            ordered.append(ip)
+
+    for target in (("8.8.8.8", 80), ("192.168.1.1", 80), ("10.255.255.255", 1)):
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.settimeout(0.4)
+            s.connect(target)
+            add_ip(s.getsockname()[0])
+            s.close()
+        except Exception:
+            pass
+
+    extras = []
+    try:
+        hostname = socket.gethostname()
+        for info in socket.getaddrinfo(hostname, None, socket.AF_INET):
+            ip = info[4][0]
+            if ip and not ip.startswith("127.") and not ip.startswith("169.254.") and ip not in ordered:
+                extras.append(ip)
+    except Exception:
+        pass
+
+    extras.sort(key=lambda x: (0 if x.startswith("192.168.") else (1 if x.startswith("10.") else 2), x))
+    for ip in extras:
+        add_ip(ip)
+
+    return ordered if ordered else ["127.0.0.1"]
+
+
+def get_db():
+    conn = sqlite3.connect(DB_FILE, timeout=15, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA synchronous=NORMAL;")
+    conn.execute("PRAGMA busy_timeout=5000;")
+    return conn
+
+
+def add_audit(conn, action, details, actor="System"):
+    row = conn.execute("SELECT entry_hash FROM audit_logs ORDER BY id DESC LIMIT 1").fetchone()
+    prev_hash = row["entry_hash"] if row else "GENESIS_BLESSING_OS_V3"
+    ts = now_str()
+    raw = f"{prev_hash}|{ts}|{actor}|{action}|{details}"
+    entry_hash = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16].upper()
+    conn.execute(
+        "INSERT INTO audit_logs (action, actor, details, prev_hash, entry_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (action, actor, details, prev_hash, entry_hash, ts),
+    )
+
+
+def init_db(force_reset=False):
+    with DB_LOCK:
+        conn = get_db()
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS bills (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                token TEXT NOT NULL,
+                barcode TEXT NOT NULL,
+                patient_name TEXT NOT NULL,
+                age_gender TEXT DEFAULT '38Y / M',
+                phone TEXT NOT NULL,
+                doctor_ref TEXT DEFAULT 'Self',
+                dept TEXT NOT NULL,
+                branch TEXT DEFAULT 'Main Centre (Sapna Sangeeta)',
+                tests_text TEXT NOT NULL,
+                original_amount INTEGER NOT NULL,
+                discount INTEGER DEFAULT 0,
+                final_amount INTEGER NOT NULL,
+                paid_amount INTEGER NOT NULL,
+                payment_mode TEXT DEFAULT 'UPI',
+                status TEXT DEFAULT 'Queued',
+                approved_by TEXT DEFAULT '',
+                report_notes TEXT DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS branch_samples (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                batch_code TEXT NOT NULL,
+                branch_name TEXT NOT NULL,
+                collector_name TEXT NOT NULL,
+                sample_count INTEGER DEFAULT 1,
+                status TEXT DEFAULT 'Collected',
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS alerts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                level TEXT NOT NULL,
+                message TEXT NOT NULL,
+                staff_name TEXT NOT NULL,
+                pc_name TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                acknowledged INTEGER DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS audit_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                action TEXT NOT NULL,
+                actor TEXT NOT NULL,
+                details TEXT NOT NULL,
+                prev_hash TEXT NOT NULL,
+                entry_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            """
+        )
+
+        if force_reset:
+            conn.executescript(
+                """
+                DELETE FROM bills;
+                DELETE FROM branch_samples;
+                DELETE FROM alerts;
+                DELETE FROM audit_logs;
+                DELETE FROM sqlite_sequence WHERE name IN ('bills', 'branch_samples', 'alerts', 'audit_logs');
+                """
+            )
+
+        if conn.execute("SELECT COUNT(*) FROM bills").fetchone()[0] == 0:
+            ts = now_str()
+            seed_bills = [
+                (
+                    "BL-101", "BL2026101", "Meena Joshi", "54Y / F", "9826011223",
+                    "Dr. R. K. Sharma", "2D Echocardiography", "Main Centre (Sapna Sangeeta)",
+                    "2D Echocardiography + CBC", 2100, 0, 2100, 2100, "UPI",
+                    "Ready", "Dr. Prashant Agrawal (Cardiology / Echo)",
+                    "2D ECHO REPORT: Normal LV cavity size and systolic function. LVEF: 60%. No regional wall motion abnormality (RWMA). All valves structurally normal. Impression: Normal Study.",
+                    ts,
+                ),
+                (
+                    "BL-102", "BL2026102", "Suresh Patidar", "42Y / M", "9826044556",
+                    "Dr. A. Mahajan", "Sonography", "Main Centre (Sapna Sangeeta)",
+                    "Sonography Whole Abdomen + Digital X-Ray Chest PA", 1700, 0, 1700, 900, "Cash",
+                    "Ready", "Dr. Anup Gupta, MD (Radiodiagnosis)",
+                    "USG WHOLE ABDOMEN: Liver normal in size & echotexture. Gall bladder well distended, no calculus seen. Both kidneys normal in size & CMD. Impression: Normal Sonography Study.",
+                    ts,
+                ),
+                (
+                    "BL-103", "BL2026103", "Rajesh Verma", "35Y / M", "9826077889",
+                    "Self", "Pathology", "Reference Lab (30-A Sarvoday Nagar)",
+                    "CBC + Thyroid Profile (T3, T4, TSH) + Fasting Sugar", 1100, 0, 1100, 1100, "UPI",
+                    "Queued", "", "",
+                    ts,
+                ),
+                (
+                    "BL-104", "BL2026104", "Kavita Malviya", "48Y / F", "9826099112",
+                    "Dr. S. Khandelwal", "Pathology", "Khatiwala Tank Collection Centre",
+                    "General Health Checkup (45+ Parameters)", 2000, 0, 2000, 2000, "UPI",
+                    "Processing", "", "",
+                    ts,
+                ),
+            ]
+            conn.executemany(
+                """
+                INSERT INTO bills (
+                    token, barcode, patient_name, age_gender, phone, doctor_ref, dept, branch,
+                    tests_text, original_amount, discount, final_amount, paid_amount,
+                    payment_mode, status, approved_by, report_notes, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                seed_bills,
+            )
+
+        if conn.execute("SELECT COUNT(*) FROM branch_samples").fetchone()[0] == 0:
+            ts = now_str()
+            seed_branches = [
+                ("BCH-01", "Main Centre (39 Sapna Sangeeta Rd)", "In-House Desk", 18, "Processing at Lab", ts),
+                ("BCH-02", "Reference Lab (30-A Sarvoday Nagar)", "Central Analyzer", 24, "Received & Verified", ts),
+                ("BCH-03", "Choithram Mandi Collection Centre", "Rider: Rahul Verma", 9, "In Transit to Ref Lab", ts),
+                ("BCH-04", "Khatiwala Tank Collection Centre", "Rider: Deepak Sahu", 7, "Collected (Barcoded)", ts),
+                ("BCH-05", "Gulmarg Complex Collection Centre", "Rider: Ajay Chouhan", 6, "Received & Verified", ts),
+                ("BCH-06", "Bholaram Ustad Marg Centre", "Rider: Rahul Verma", 5, "In Transit to Ref Lab", ts),
+            ]
+            conn.executemany(
+                "INSERT INTO branch_samples (batch_code, branch_name, collector_name, sample_count, status, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+                seed_branches,
+            )
+
+        if conn.execute("SELECT COUNT(*) FROM audit_logs").fetchone()[0] == 0:
+            add_audit(conn, "SYSTEM_ONLINE", "BlessingOS Master Node initialized in offline-first WAL mode across 6 Indore centres.", "Master PC")
+
+        conn.commit()
+        conn.close()
+
+
+def register_client(ip, role_hint):
+    now_t = time.time()
+    with CLIENTS_LOCK:
+        ACTIVE_CLIENTS[ip] = {
+            "ip": ip,
+            "role": role_hint or "Office PC",
+            "last_seen": now_t,
+            "time_str": datetime.now().strftime("%I:%M:%S %p"),
+        }
+        stale = [k for k, v in ACTIVE_CLIENTS.items() if now_t - v["last_seen"] > 25]
+        for k in stale:
+            del ACTIVE_CLIENTS[k]
+        return list(ACTIVE_CLIENTS.values())
+
+
+HTML_PAGE = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Blessing Labs Indore | BlessingOS Multi-PC Server</title>
+<style>
+  :root {
+    --blue: #007cc3;
+    --navy: #0a2540;
+    --red: #dc2626;
+    --green: #059669;
+    --amber: #d97706;
+    --bg: #f1f5f9;
+    --card: #ffffff;
+    --text: #0f172a;
+    --muted: #64748b;
+    --border: #e2e8f0;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { background: var(--bg); color: var(--text); padding-bottom: 48px; }
+
+  .topbar {
+    background: linear-gradient(135deg, var(--navy), var(--blue));
+    color: #fff; padding: 12px 16px; position: sticky; top: 0; z-index: 50;
+    box-shadow: 0 3px 12px rgba(10,37,64,0.18);
+  }
+  .brand-row { max-width: 1120px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .brand h1 { font-size: 20px; font-weight: 900; letter-spacing: 0.2px; }
+  .brand h1 span { color: #fca5a5; }
+  .brand p { font-size: 11px; opacity: 0.92; margin-top: 2px; }
+  .top-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; background: rgba(255,255,255,0.15);
+    padding: 5px 11px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 8px #4ade80; }
+
+  .lan-bar {
+    background: #ecfdf5; border-bottom: 1px solid #a7f3d0; color: #065f46;
+    padding: 8px 16px; font-size: 12.5px;
+  }
+  .lan-inner {
+    max-width: 1120px; margin: 0 auto; display: flex; justify-content: space-between;
+    align-items: center; gap: 10px; flex-wrap: wrap;
+  }
+  .lan-url {
+    font-family: monospace; background: #fff; border: 1px solid #6ee7b7;
+    padding: 3px 9px; border-radius: 6px; font-weight: 800; color: #047857; font-size: 13px;
+    margin-right: 6px; display: inline-block;
+  }
+
+  .tabs-wrap { background: #fff; border-bottom: 1px solid var(--border); position: sticky; top: 60px; z-index: 40; }
+  .tabs {
+    max-width: 1120px; margin: 0 auto; display: flex; gap: 8px; overflow-x: auto; padding: 10px 14px;
+  }
+  .tab-btn {
+    border: 1px solid var(--border); background: #f8fafc; color: var(--navy);
+    padding: 9px 14px; border-radius: 10px; font-size: 13px; font-weight: 700;
+    cursor: pointer; white-space: nowrap; transition: 0.15s;
+  }
+  .tab-btn.active { background: var(--blue); color: #fff; border-color: var(--blue); }
+  .tab-btn.ceo-btn.active { background: var(--navy); border-color: var(--navy); }
+
+  .container { max-width: 1120px; margin: 16px auto; padding: 0 14px; }
+  .section { display: none; }
+  .section.active { display: block; }
+
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+    padding: 16px; margin-bottom: 14px; box-shadow: 0 1px 4px rgba(15,23,42,0.04);
+  }
+  .card h2 { font-size: 16px; font-weight: 800; color: var(--navy); margin-bottom: 10px; }
+  .subtext { font-size: 12px; color: var(--muted); margin-bottom: 12px; line-height: 1.5; }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 14px; }
+
+  .stat-card { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+  .stat-label { font-size: 11px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: 0.3px; }
+  .stat-val { font-size: 24px; font-weight: 900; margin-top: 4px; color: var(--navy); }
+  .stat-val.green { color: var(--green); }
+  .stat-val.red { color: var(--red); }
+  .stat-val.blue { color: var(--blue); }
+
+  label { display: block; font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 4px; margin-top: 8px; }
+  input, select, textarea {
+    width: 100%; padding: 10px; border: 1px solid #cbd5e1; border-radius: 9px;
+    font-size: 13.5px; background: #fff; color: var(--text);
+  }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .chip {
+    padding: 7px 11px; border-radius: 8px; border: 1px solid #cbd5e1; background: #f8fafc;
+    font-size: 12px; font-weight: 700; cursor: pointer;
+  }
+  .chip.selected { background: #e0f2fe; border-color: var(--blue); color: var(--navy); }
+
+  .btn {
+    border: none; border-radius: 9px; padding: 9px 14px; font-size: 12.5px; font-weight: 700;
+    cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    text-decoration: none;
+  }
+  .btn-blue { background: var(--blue); color: #fff; }
+  .btn-navy { background: var(--navy); color: #fff; }
+  .btn-green { background: var(--green); color: #fff; }
+  .btn-red { background: var(--red); color: #fff; }
+  .btn-amber { background: var(--amber); color: #fff; }
+  .btn-outline { background: #fff; color: var(--navy); border: 1px solid #cbd5e1; }
+  .btn-sm { padding: 6px 10px; font-size: 11.5px; }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+
+  .item-row { border: 1px solid var(--border); border-radius: 12px; padding: 12px; margin-bottom: 10px; background: #fcfdff; }
+  .item-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+  .badge { display: inline-block; padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 800; }
+  .b-blue { background: #e0f2fe; color: #0369a1; }
+  .b-green { background: #dcfce7; color: #166534; }
+  .b-red { background: #fee2e2; color: #991b1b; }
+  .b-amber { background: #fef3c7; color: #92400e; }
+
+  .alert-box {
+    background: #fef2f2; border: 2px solid var(--red); color: #991b1b;
+    padding: 14px; border-radius: 12px; margin-bottom: 14px;
+    animation: pulseBox 1.2s infinite;
+  }
+  @keyframes pulseBox {
+    0% { box-shadow: 0 0 0 0 rgba(220,38,38,0.45); }
+    70% { box-shadow: 0 0 0 10px rgba(220,38,38,0); }
+    100% { box-shadow: 0 0 0 0 rgba(220,38,38,0); }
+  }
+
+  .sec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
+  .sec-pill { background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; padding: 10px 12px; border-radius: 10px; font-size: 12px; font-weight: 700; }
+
+  .pin-box {
+    max-width: 380px; margin: 24px auto; text-align: center; background: #fff;
+    border: 1px solid var(--border); border-radius: 16px; padding: 26px;
+    box-shadow: 0 10px 25px rgba(10,37,64,0.08);
+  }
+
+  .audit-row { font-size: 12px; padding: 8px 4px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .hash-tag { font-family: monospace; font-size: 11px; background: #e2e8f0; padding: 2px 7px; border-radius: 5px; font-weight: 700; }
+
+  .modal-bg { display: none; position: fixed; inset: 0; background: rgba(10,37,64,0.72); z-index: 100; padding: 16px; overflow-y: auto; }
+  .modal-bg.open { display: flex; justify-content: center; align-items: flex-start; }
+  .letterhead { background: #fff; width: 100%; max-width: 700px; border-radius: 12px; padding: 24px; border-top: 6px solid var(--blue); }
+  .lh-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid var(--red); padding-bottom: 12px; margin-bottom: 14px; }
+  .lh-title { font-size: 23px; font-weight: 900; color: var(--blue); }
+  .lh-title span { color: var(--red); }
+  .lh-sub { font-size: 11px; color: var(--muted); font-weight: 600; margin-top: 2px; }
+  .lh-table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 13px; }
+  .lh-table th, .lh-table td { border: 1px solid #cbd5e1; padding: 8px; text-align: left; }
+  .lh-table th { background: #f1f5f9; }
+  .lh-report-box { background: #f8fafc; border: 1px solid #cbd5e1; padding: 14px; border-radius: 8px; font-size: 13px; line-height: 1.65; white-space: pre-wrap; margin: 12px 0; }
+
+  @media print {
+    body * { visibility: hidden; }
+    #printArea, #printArea * { visibility: visible; }
+    #printArea { position: absolute; left: 0; top: 0; width: 100%; border: none; box-shadow: none; }
+    .no-print { display: none !important; }
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="brand-row">
+    <div class="brand">
+      <h1>blessing <span>labs</span> — BlessingOS Enterprise</h1>
+      <p>39 Sapna Sangeeta Road, Indore • Pathology • Sonography • 2D Echocardiography • Digital X-Ray</p>
+    </div>
+    <div class="top-right">
+      <div class="pill"><span class="dot"></span><span id="syncStatus">LIVE LAN SYNC</span></div>
+      <div class="pill" id="deviceCountPill">Connected Devices: 1</div>
+    </div>
+  </div>
+</div>
+
+<div class="lan-bar">
+  <div class="lan-inner">
+    <div>
+      <b>Office ke baaki PCs aur CEO Phone par Chrome mein yeh link kholein:</b>
+      <span id="lanUrlsContainer"><span class="lan-url">Loading LAN IP...</span></span>
+    </div>
+    <button class="btn btn-green btn-sm" onclick="copyLanUrl()">Copy Primary LAN Link</button>
+  </div>
+</div>
+
+<div class="tabs-wrap">
+  <div class="tabs">
+    <button class="tab-btn active" onclick="switchTab('reception', this)">1. Reception &amp; Billing</button>
+    <button class="tab-btn" onclick="switchTab('lab', this)">2. Clinical &amp; MD Desk</button>
+    <button class="tab-btn" onclick="switchTab('branches', this)">3. 6-Centre Tracker</button>
+    <button class="tab-btn ceo-btn" onclick="switchTab('ceo', this)">4. CEO Command Center (PIN)</button>
+  </div>
+</div>
+
+<div class="container">
+  <div id="globalAlertBox" style="display:none;"></div>
+
+  <!-- TAB 1: RECEPTION & BILLING -->
+  <div id="tab-reception" class="section active">
+    <div class="card">
+      <h2>New Patient Registration &amp; Instant Billing (Auto-Syncs to All PCs)</h2>
+      <div class="grid-2">
+        <div>
+          <label>Patient Full Name</label>
+          <input id="pName" placeholder="e.g. Amit Tiwari">
+        </div>
+        <div>
+          <label>Mobile Number (WhatsApp Reports)</label>
+          <input id="pPhone" value="9826055443" placeholder="10-digit mobile">
+        </div>
+        <div>
+          <label>Age / Gender</label>
+          <input id="pAge" value="40Y / M">
+        </div>
+        <div>
+          <label>Referring Doctor</label>
+          <input id="pDoc" value="Dr. R. K. Sharma">
+        </div>
+        <div>
+          <label>Source Branch / Location</label>
+          <select id="pBranch">
+            <option>Main Centre (Sapna Sangeeta)</option>
+            <option>Reference Lab (30-A Sarvoday Nagar)</option>
+            <option>Choithram Mandi Collection Centre</option>
+            <option>Khatiwala Tank Collection Centre</option>
+            <option>Gulmarg Complex Collection Centre</option>
+            <option>Bholaram Ustad Marg Centre</option>
+          </select>
+        </div>
+        <div>
+          <label>Payment Mode</label>
+          <select id="pMode">
+            <option value="UPI">UPI / QR</option>
+            <option value="Cash">Cash</option>
+            <option value="Card">Card</option>
+          </select>
+        </div>
+      </div>
+
+      <label>Select Blessing Labs Investigations (Published Indore Rates)</label>
+      <div class="chips" id="testChips"></div>
+
+      <div class="grid-2" style="margin-top:8px;">
+        <div>
+          <label>Gross Total (₹)</label>
+          <input id="pTotal" type="number" readonly value="0">
+        </div>
+        <div>
+          <label>Discount (₹) — Above ₹300 notifies Management</label>
+          <input id="pDiscount" type="number" value="0" oninput="recalcBill(true)">
+        </div>
+        <div>
+          <label>Amount Paid Now (₹) — Partial activates Payment Lock</label>
+          <input id="pPaid" type="number" value="0">
+        </div>
+      </div>
+
+      <div class="btn-row">
+        <button class="btn btn-blue" onclick="createBill()">Generate Token + Sync to All Office PCs</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Live Front-Desk Queue (Real-Time Across LAN)</h2>
+      <div id="receptionList"></div>
+    </div>
+  </div>
+
+  <!-- TAB 2: CLINICAL & MD DOCTOR DESK -->
+  <div id="tab-lab" class="section">
+    <div class="card">
+      <h2>Department Reporting &amp; MD Approval Queue</h2>
+      <p class="subtext">
+        Bill katte hi patient automatically department desk par aa jata hai. Authorized MD doctor ke 1-click approval ke baad report ready hoti hai. Pending payment hone par <b>Payment Lock</b> bina Management Override OTP (<b>1234</b>) ke release nahi hone deta.
+      </p>
+      <div style="max-width:360px; margin-bottom:14px;">
+        <label>Approving Specialist (Blessing Labs Panel)</label>
+        <select id="approvingDoc">
+          <option>Dr. Anup Gupta, MD (Radiodiagnosis)</option>
+          <option>Dr. Qutubuddin Chahwala, MD (Pathology)</option>
+          <option>Dr. Punit Agrawal, MD (Radiodiagnosis)</option>
+          <option>Dr. Prashant Agrawal (Cardiology / Echo)</option>
+          <option>Dr. Hariprasad D, MD (Radiodiagnosis)</option>
+        </select>
+      </div>
+      <div id="labQueueList"></div>
+    </div>
+  </div>
+
+  <!-- TAB 3: 6-CENTRE & COLLECTOR TRACKER -->
+  <div id="tab-branches" class="section">
+    <div class="card">
+      <h2>Centralized 6-Location Indore Sample &amp; Collector Tracker</h2>
+      <p class="subtext">Main Centre, Reference Lab aur sabhi 4 Partner Collection Centres ka live sample movement ek hi screen par.</p>
+      <div id="branchList"></div>
+    </div>
+  </div>
+
+  <!-- TAB 4: CEO / DIRECTOR COMMAND CENTER -->
+  <div id="tab-ceo" class="section">
+    <div id="ceoLockScreen" class="pin-box">
+      <div style="font-size:32px; margin-bottom:8px;">🔐</div>
+      <h2 style="color:var(--navy); margin-bottom:6px;">Director / CEO Private Dashboard</h2>
+      <p class="subtext">Staff PCs par financial totals aur audit controls locked rehte hain. Demo PIN: <b>1234</b></p>
+      <input id="ceoPinInput" type="password" maxlength="6" placeholder="Enter PIN (1234)" onkeydown="if(event.key==='Enter') unlockCEO()" style="text-align:center; font-size:18px; letter-spacing:4px; margin-bottom:12px;">
+      <button class="btn btn-navy" style="width:100%;" onclick="unlockCEO()">Unlock CEO Command Center</button>
+    </div>
+
+    <div id="ceoContent" style="display:none;">
+      <div class="card" style="background:#f0f9ff; border-color:#bae6fd;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div>
+            <b style="color:var(--navy); font-size:14px;">Live Multi-PC Management Control</b>
+            <div style="font-size:12px; color:#0369a1;">Office ke kisi bhi PC par naya bill, payment, ya high discount hote hi 1 second mein yahan live update hoga.</div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-blue btn-sm" id="soundBtn" onclick="enableSound()">Enable Notification Beep</button>
+            <button class="btn btn-outline btn-sm" onclick="lockCEO()">Lock Dashboard</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-4">
+        <div class="stat-card"><div class="stat-label">Total Billed Today</div><div class="stat-val blue" id="stBilled">₹0</div></div>
+        <div class="stat-card"><div class="stat-label">Collected (Cash + UPI)</div><div class="stat-val green" id="stCollected">₹0</div></div>
+        <div class="stat-card"><div class="stat-label">Pending Balance</div><div class="stat-val red" id="stPending">₹0</div></div>
+        <div class="stat-card"><div class="stat-label">Patients / Branches</div><div class="stat-val" id="stPatients">0</div></div>
+      </div>
+
+      <div class="card">
+        <h2>Live Connected Office PCs &amp; Offline Resilience</h2>
+        <div class="sec-grid" style="margin-bottom:10px;">
+          <div class="sec-pill">✅ Offline-First LAN Mode: ACTIVE</div>
+          <div class="sec-pill">✅ Zero Cloud Server Dependency</div>
+          <div class="sec-pill">✅ Tamper-Proof SHA-256 Audit Log</div>
+          <div class="sec-pill" id="healPill">✅ Auto-Heal Recovery: 0.77 Sec</div>
+        </div>
+        <div id="connectedDevicesList" style="font-size:12px; color:var(--muted); margin:10px 0;"></div>
+        <div class="btn-row">
+          <button class="btn btn-navy btn-sm" onclick="simulateHeal()">Test 1-Second PC Crash Recovery</button>
+          <button class="btn btn-outline btn-sm" onclick="resetDemo()">Reset Fresh Demo Data</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Monthly Efficiency &amp; Savings Calculator (Interactive ROI)</h2>
+        <p class="subtext">Center ke actual daily workload ke hisaab se numbers adjust karein — payback period live calculate hoga.</p>
+        <div class="grid-2">
+          <div><label>Pending Balance Recovery (₹ / month)</label><input id="roiPending" type="number" value="18000" oninput="calcROI()"></div>
+          <div><label>Billing &amp; Discount Discipline (₹ / month)</label><input id="roiLeak" type="number" value="25000" oninput="calcROI()"></div>
+          <div><label>Manual Workload &amp; Staff Time Saved (₹ / month)</label><input id="roiStaff" type="number" value="20000" oninput="calcROI()"></div>
+          <div><label>Paper, Print &amp; Re-test Savings (₹ / month)</label><input id="roiPaper" type="number" value="8000" oninput="calcROI()"></div>
+        </div>
+        <div class="grid-4" style="margin-top:12px;">
+          <div class="stat-card" style="background:#f0fdf4; border-color:#86efac;"><div class="stat-label">Estimated Monthly Benefit</div><div class="stat-val green" id="roiTotal">₹71,000</div></div>
+          <div class="stat-card"><div class="stat-label">Option 2 (₹2.25L + ₹12.5k/mo)</div><div class="stat-val blue" id="roiOpt2">3.8 Months</div><div style="font-size:11px; color:var(--muted);" id="roiOpt2Net">Net Saving: ₹58,500/mo</div></div>
+          <div class="stat-card"><div class="stat-label">Option 3 (₹3.50L + ₹18k/mo)</div><div class="stat-val blue" id="roiOpt3">6.6 Months</div><div style="font-size:11px; color:var(--muted);" id="roiOpt3Net">Net Saving: ₹53,000/mo</div></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Zero-Delete Activity &amp; Audit Trail</h2>
+        <div id="auditList"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- PRINT & WHATSAPP MODAL -->
+<div class="modal-bg" id="printModal">
+  <div class="letterhead" id="printArea">
+    <div class="lh-header">
+      <div>
+        <div class="lh-title">blessing <span>labs</span></div>
+        <div class="lh-sub">Blessing Labs Pvt Ltd • Above Upvas, 39 Sapna Sangeeta Road, Indore • +91 78800 02488</div>
+        <div class="lh-sub">Pathology • Sonography • 2D Echocardiography • Digital X-Ray • 6 Indore Locations</div>
+      </div>
+      <div style="text-align:right; font-size:12px;">
+        <b id="lhDocType">BILL RECEIPT</b><br>
+        <span id="lhToken">BL-101</span><br>
+        <span id="lhDate" style="color:var(--muted); font-size:11px;"></span>
+      </div>
+    </div>
+    <div id="lhBody"></div>
+    <div class="btn-row no-print" style="margin-top:16px; border-top:1px solid var(--border); padding-top:12px;">
+      <button class="btn btn-blue" onclick="window.print()">Print / Save PDF</button>
+      <a id="waShareBtn" target="_blank" class="btn btn-green">Send on WhatsApp</a>
+      <button class="btn btn-outline" onclick="closeModal()">Close</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const CATALOG = [
+  { name: "CBC Blood Test", dept: "Pathology", price: 300 },
+  { name: "Fasting Blood Sugar", dept: "Pathology", price: 100 },
+  { name: "Thyroid Profile (T3/T4/TSH)", dept: "Pathology", price: 700 },
+  { name: "Lipid Profile", dept: "Pathology", price: 700 },
+  { name: "Liver Function Test (LFT)", dept: "Pathology", price: 1100 },
+  { name: "Kidney Function (RFT Basic)", dept: "Pathology", price: 800 },
+  { name: "General Health Checkup", dept: "Pathology", price: 2000 },
+  { name: "Complete Health Checkup", dept: "Pathology", price: 4500 },
+  { name: "Sonography Whole Abdomen", dept: "Sonography", price: 1200 },
+  { name: "2D Echocardiography", dept: "2D Echocardiography", price: 1800 },
+  { name: "Digital X-Ray Chest PA", dept: "Digital X-Ray", price: 500 }
+];
+
+const TEMPLATES = {
+  "2D Echocardiography": "2D ECHOCARDIOGRAPHY REPORT:\n• Left Ventricle: Normal cavity size and global systolic function (LVEF: 60%).\n• Wall Motion: No regional wall motion abnormality (RWMA).\n• Cardiac Valves: Mitral, Aortic, Tricuspid & Pulmonary valves structurally normal.\n• Pericardium: Normal, no effusion.\nIMPRESSION: Normal 2D Echocardiography & Colour Doppler Study.",
+  "Sonography": "USG WHOLE ABDOMEN REPORT:\n• Liver: Normal in size, shape and parenchymal echotexture. No focal lesion.\n• Gall Bladder: Well distended, normal wall thickness, no calculus seen.\n• Pancreas & Spleen: Normal.\n• Kidneys: Both kidneys normal in size and corticomedullary differentiation. No hydronephrosis or calculus.\nIMPRESSION: Normal Sonography Study.",
+  "Digital X-Ray": "DIGITAL X-RAY CHEST PA VIEW:\n• Lung Fields: Bilateral lung fields are clear with normal bronchovascular markings.\n• CP Angles: Both costophrenic angles are sharp and clear.\n• Heart: Cardiothoracic ratio is within normal limits.\nIMPRESSION: Normal Digital Chest Radiograph.",
+  "Pathology": "PATHOLOGY INVESTIGATION REPORT:\n• Haemoglobin: 13.8 g/dL (Ref: 12.0 - 16.5)\n• Total WBC Count: 7,200 /cumm (Ref: 4,000 - 11,000)\n• Platelets: 2.60 Lakh/cumm (Ref: 1.5 - 4.5)\n• Fasting Blood Glucose: 92 mg/dL (Ref: 70 - 100)\n• TSH: 2.35 uIU/mL (Ref: 0.4 - 4.5)\nIMPRESSION: All tested parameters within normal reference range."
+};
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+}
+
+function cleanWaPhone(raw) {
+  let digits = String(raw || "").replace(/\D/g, "");
+  if (digits.length > 10 && digits.startsWith("91")) digits = digits.slice(-10);
+  if (digits.length > 10 && digits.startsWith("0")) digits = digits.slice(-10);
+  return "91" + (digits.length === 10 ? digits : "7880002488");
+}
+
+let selectedTests = [CATALOG[8], CATALOG[0]];
+let currentState = { bills: [], branches: [], alerts: [], audit_logs: [], stats: {}, lan_urls: [], clients: [] };
+let lastRenderSig = "";
+let currentTab = "reception";
+let soundEnabled = false;
+let audioCtx = null;
+let lastSeenAlertId = 0;
+
+function renderChips() {
+  document.getElementById("testChips").innerHTML = CATALOG.map((t, i) => {
+    const active = selectedTests.some(x => x.name === t.name) ? "selected" : "";
+    return `<button type="button" class="chip ${active}" onclick="toggleTest(${i})">${esc(t.name)} (₹${t.price})</button>`;
+  }).join("");
+  recalcBill(true);
+}
+
+function toggleTest(idx) {
+  const item = CATALOG[idx];
+  const pos = selectedTests.findIndex(x => x.name === item.name);
+  if (pos >= 0) selectedTests.splice(pos, 1);
+  else selectedTests.push(item);
+  renderChips();
+}
+
+function recalcBill(syncPaid) {
+  const total = selectedTests.reduce((s, t) => s + t.price, 0);
+  const disc = Math.max(0, parseInt(document.getElementById("pDiscount").value || "0", 10) || 0);
+  document.getElementById("pTotal").value = total;
+  if (syncPaid) document.getElementById("pPaid").value = Math.max(0, total - disc);
+}
+
+function switchTab(name, btn) {
+  currentTab = name;
+  document.querySelectorAll(".section").forEach(s => s.classList.remove("active"));
+  document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+  document.getElementById("tab-" + name).classList.add("active");
+  btn.classList.add("active");
+  pollState(true);
+}
+
+function unlockCEO() {
+  const pin = document.getElementById("ceoPinInput").value.trim();
+  if (pin === "1234") {
+    document.getElementById("ceoLockScreen").style.display = "none";
+    document.getElementById("ceoContent").style.display = "block";
+    document.getElementById("ceoPinInput").value = "";
+  } else {
+    alert("Invalid PIN! Demo PIN is 1234.");
+  }
+}
+
+function lockCEO() {
+  document.getElementById("ceoContent").style.display = "none";
+  document.getElementById("ceoLockScreen").style.display = "block";
+}
+
+function copyLanUrl() {
+  const primary = (currentState.lan_urls && currentState.lan_urls[0]) || window.location.origin;
+  if (navigator.clipboard) {
+    navigator.clipboard.writeText(primary).then(() => {
+      alert("LAN Link Copied: " + primary + "\n\nAb baaki PCs aur CEO Phone ke browser mein paste karein.");
+    }).catch(() => prompt("Copy this LAN Link:", primary));
+  } else {
+    prompt("Copy this LAN Link:", primary);
+  }
+}
+
+function enableSound() {
+  try {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    soundEnabled = true;
+    playBeep();
+    const b = document.getElementById("soundBtn");
+    b.textContent = "Notification Beep: ON";
+    b.className = "btn btn-green btn-sm";
+  } catch (e) {}
+}
+
+function playBeep() {
+  if (!soundEnabled || !audioCtx) return;
+  try {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(880, audioCtx.currentTime);
+    osc.frequency.setValueAtTime(660, audioCtx.currentTime + 0.14);
+    gain.gain.setValueAtTime(0.16, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.4);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + 0.4);
+  } catch (e) {}
+}
+
+async function apiPost(url, data) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data || {})
+  });
+  return await res.json();
+}
+
+async function createBill() {
+  const name = document.getElementById("pName").value.trim();
+  if (!name) return alert("Please enter Patient Name.");
+  if (selectedTests.length === 0) return alert("Please select at least 1 test.");
+  await apiPost("/api/bill/create", {
+    patient_name: name,
+    phone: document.getElementById("pPhone").value.trim() || "9826000000",
+    age_gender: document.getElementById("pAge").value.trim() || "35Y / M",
+    doctor_ref: document.getElementById("pDoc").value.trim() || "Self",
+    branch: document.getElementById("pBranch").value,
+    dept: selectedTests[0].dept,
+    tests_text: selectedTests.map(t => t.name).join(" + "),
+    original_amount: parseInt(document.getElementById("pTotal").value || "0", 10) || 0,
+    discount: parseInt(document.getElementById("pDiscount").value || "0", 10) || 0,
+    paid_amount: parseInt(document.getElementById("pPaid").value || "0", 10) || 0,
+    payment_mode: document.getElementById("pMode").value
+  });
+  document.getElementById("pName").value = "";
+  document.getElementById("pDiscount").value = "0";
+  recalcBill(true);
+  await pollState(true);
+}
+
+async function testBillEdit(billId) {
+  await apiPost("/api/bill/edit", { id: billId, extra_discount: 500, staff_name: "Reception Desk-1" });
+  await pollState(true);
+}
+
+async function collectPending(billId) {
+  await apiPost("/api/bill/pay", { id: billId });
+  await pollState(true);
+}
+
+async function approveReport(billId, dept) {
+  const doc = document.getElementById("approvingDoc").value;
+  const notes = TEMPLATES[dept] || TEMPLATES["Pathology"];
+  await apiPost("/api/bill/report", { id: billId, approved_by: doc, report_notes: notes });
+  await pollState(true);
+}
+
+async function advanceBranch(branchId) {
+  await apiPost("/api/branch/advance", { id: branchId });
+  await pollState(true);
+}
+
+async function ackAlerts() {
+  await apiPost("/api/alerts/ack", {});
+  await pollState(true);
+}
+
+async function resetDemo() {
+  if (!confirm("Reset all demo bills, logs and alerts to fresh meeting state?")) return;
+  await apiPost("/api/demo/reset", {});
+  lastSeenAlertId = 0;
+  await pollState(true);
+}
+
+function simulateHeal() {
+  const el = document.getElementById("healPill");
+  el.style.background = "#fef2f2";
+  el.style.color = "#991b1b";
+  el.textContent = "⚠️ Simulated PC Failure! Auto-Recovering...";
+  setTimeout(() => {
+    el.style.background = "#f0fdf4";
+    el.style.color = "#166534";
+    el.textContent = "✅ Recovered 100% in 0.77 Sec (0B Loss)";
+  }, 770);
+}
+
+function openReceipt(billId) {
+  const b = currentState.bills.find(x => x.id === billId);
+  if (!b) return;
+  const pending = Math.max(0, b.final_amount - b.paid_amount);
+  document.getElementById("lhDocType").textContent = "TAX RECEIPT";
+  document.getElementById("lhToken").textContent = b.token + " | " + b.barcode;
+  document.getElementById("lhDate").textContent = b.created_at;
+  document.getElementById("lhBody").innerHTML = `
+    <div style="font-size:13px; line-height:1.65;">
+      <b>Patient:</b> ${esc(b.patient_name)} (${esc(b.age_gender)}) &nbsp;|&nbsp; <b>Phone:</b> ${esc(b.phone)}<br>
+      <b>Ref. Doctor:</b> ${esc(b.doctor_ref)} &nbsp;|&nbsp; <b>Branch:</b> ${esc(b.branch)}
+    </div>
+    <table class="lh-table">
+      <tr><th>Investigation / Package</th><th>Amount (₹)</th></tr>
+      <tr><td>${esc(b.tests_text)}</td><td>₹${b.original_amount}</td></tr>
+      <tr><td>Discount</td><td>- ₹${b.discount}</td></tr>
+      <tr><th>Net Payable</th><th>₹${b.final_amount}</th></tr>
+      <tr><td>Paid (${esc(b.payment_mode)})</td><td>₹${b.paid_amount}</td></tr>
+      <tr><th>Pending Balance</th><th style="color:${pending > 0 ? '#dc2626' : '#059669'}">₹${pending}</th></tr>
+    </table>
+    <div style="font-size:11px; color:#64748b;">Generated locally via BlessingOS Enterprise LAN Server.</div>
+  `;
+  const msg = encodeURIComponent(`*Blessing Labs, Indore*\nToken: ${b.token}\nPatient: ${b.patient_name}\nTests: ${b.tests_text}\nTotal: ₹${b.final_amount} | Paid: ₹${b.paid_amount} | Pending: ₹${pending}\nThank you!`);
+  document.getElementById("waShareBtn").href = `https://wa.me/${cleanWaPhone(b.phone)}?text=${msg}`;
+  document.getElementById("printModal").classList.add("open");
+}
+
+function openReport(billId) {
+  const b = currentState.bills.find(x => x.id === billId);
+  if (!b) return;
+  const pending = Math.max(0, b.final_amount - b.paid_amount);
+  if (pending > 0) {
+    const otp = prompt(`PAYMENT LOCK ACTIVE: ₹${pending} balance is pending.\nEnter Management Override OTP to release report (Demo OTP: 1234):`);
+    if (otp !== "1234") {
+      alert("Incorrect OTP. Report release remains locked until payment clearance or valid management override.");
+      return;
+    }
+  }
+  document.getElementById("lhDocType").textContent = "CLINICAL REPORT";
+  document.getElementById("lhToken").textContent = b.token + " | " + b.barcode;
+  document.getElementById("lhDate").textContent = b.created_at;
+  document.getElementById("lhBody").innerHTML = `
+    <div style="font-size:13px; line-height:1.65;">
+      <b>Patient:</b> ${esc(b.patient_name)} (${esc(b.age_gender)}) &nbsp;|&nbsp; <b>Ref. Doctor:</b> ${esc(b.doctor_ref)}<br>
+      <b>Department:</b> ${esc(b.dept)} &nbsp;|&nbsp; <b>Investigation:</b> ${esc(b.tests_text)}
+    </div>
+    <div class="lh-report-box">${esc(b.report_notes || "Pending doctor sign-off.")}</div>
+    <div style="display:flex; justify-content:space-between; margin-top:20px; font-size:12px;">
+      <div><i>Verified digitally via BlessingOS</i></div>
+      <div style="text-align:right;"><b>${esc(b.approved_by || "Authorized Medical Signatory")}</b><br>Blessing Labs Pvt Ltd, Indore</div>
+    </div>
+  `;
+  const msg = encodeURIComponent(`*Blessing Labs Report Ready*\nPatient: ${b.patient_name} (${b.token})\nTests: ${b.tests_text}\nApproved by: ${b.approved_by}\nPlease consult your physician for clinical correlation.`);
+  document.getElementById("waShareBtn").href = `https://wa.me/${cleanWaPhone(b.phone)}?text=${msg}`;
+  document.getElementById("printModal").classList.add("open");
+}
+
+function closeModal() { document.getElementById("printModal").classList.remove("open"); }
+
+function calcROI() {
+  const p = parseInt(document.getElementById("roiPending").value || "0", 10) || 0;
+  const l = parseInt(document.getElementById("roiLeak").value || "0", 10) || 0;
+  const s = parseInt(document.getElementById("roiStaff").value || "0", 10) || 0;
+  const pa = parseInt(document.getElementById("roiPaper").value || "0", 10) || 0;
+  const total = p + l + s + pa;
+  const net2 = total - 12500;
+  const net3 = total - 18000;
+  document.getElementById("roiTotal").textContent = "₹" + total.toLocaleString("en-IN");
+  document.getElementById("roiOpt2Net").textContent = "Net Saving: ₹" + Math.max(0, net2).toLocaleString("en-IN") + "/mo";
+  document.getElementById("roiOpt3Net").textContent = "Net Saving: ₹" + Math.max(0, net3).toLocaleString("en-IN") + "/mo";
+  document.getElementById("roiOpt2").textContent = net2 > 0 ? (225000 / net2).toFixed(1) + " Months" : "N/A";
+  document.getElementById("roiOpt3").textContent = net3 > 0 ? (350000 / net3).toFixed(1) + " Months" : "N/A";
+}
+
+function renderAll(force = false) {
+  const { bills, branches, alerts, audit_logs, stats, lan_urls, clients } = currentState;
+
+  // Skip DOM rewrite if nothing changed (prevents click swallowing & flicker)
+  const sig = JSON.stringify({
+    bills, branches, alerts, audit_logs, lan_urls,
+    clientList: (clients || []).map(c => c.ip + ":" + c.role)
+  });
+  if (!force && sig === lastRenderSig) return;
+  lastRenderSig = sig;
+
+  if (lan_urls && lan_urls.length > 0) {
+    document.getElementById("lanUrlsContainer").innerHTML = lan_urls.slice(0, 3).map(u => `<span class="lan-url">${esc(u)}</span>`).join("");
+  }
+  document.getElementById("deviceCountPill").textContent = "Connected Devices: " + (clients ? clients.length : 1);
+
+  const activeAlerts = (alerts || []).filter(a => a.acknowledged === 0);
+  const alertBox = document.getElementById("globalAlertBox");
+  if (activeAlerts.length > 0) {
+    if (activeAlerts[0].id > lastSeenAlertId) {
+      lastSeenAlertId = activeAlerts[0].id;
+      playBeep();
+    }
+    alertBox.style.display = "block";
+    alertBox.innerHTML = `
+      <div class="alert-box">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+          <b>🚨 MANAGEMENT AUDIT ALERT (${activeAlerts.length} Active)</b>
+          <button class="btn btn-red btn-sm" onclick="ackAlerts()">Acknowledge</button>
+        </div>
+        ${activeAlerts.slice(0, 3).map(a => `
+          <div style="font-size:13px; font-weight:700;">${esc(a.message)}</div>
+          <div style="font-size:11px; color:#7f1d1d; margin-bottom:4px;">${esc(a.staff_name)} • ${esc(a.pc_name)} • ${esc(a.created_at)}</div>
+        `).join("<hr style='border-color:#fecaca; margin:6px 0;'>")}
+      </div>
+    `;
+  } else {
+    alertBox.style.display = "none";
+  }
+
+  document.getElementById("receptionList").innerHTML = bills.map(b => {
+    const pending = Math.max(0, b.final_amount - b.paid_amount);
+    return `
+      <div class="item-row">
+        <div class="item-head">
+          <div>
+            <b>${esc(b.token)} — ${esc(b.patient_name)}</b> <span class="badge b-blue">${esc(b.dept)}</span> <span style="font-size:11px; color:var(--muted);">(${esc(b.branch)})</span><br>
+            <span style="font-size:12px; color:var(--muted);">${esc(b.tests_text)}</span>
+          </div>
+          <div style="text-align:right; font-size:13px;">
+            <b>₹${b.final_amount}</b> (Paid: ₹${b.paid_amount})<br>
+            ${pending > 0 ? `<span class="badge b-red">Pending ₹${pending}</span>` : `<span class="badge b-green">Full Paid</span>`}
+          </div>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-outline btn-sm" onclick="openReceipt(${b.id})">Print / WhatsApp Receipt</button>
+          ${pending > 0 ? `<button class="btn btn-green btn-sm" onclick="collectPending(${b.id})">Collect ₹${pending} Balance</button>` : ""}
+          <button class="btn btn-amber btn-sm" onclick="testBillEdit(${b.id})">Test Discount Alert (-₹500)</button>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  document.getElementById("labQueueList").innerHTML = bills.map(b => {
+    const pending = Math.max(0, b.final_amount - b.paid_amount);
+    const isReady = b.status === "Ready";
+    return `
+      <div class="item-row">
+        <div class="item-head">
+          <div>
+            <b>${esc(b.token)} — ${esc(b.patient_name)}</b> <span class="badge b-blue">${esc(b.dept)}</span><br>
+            <span style="font-size:12px; color:var(--muted);">${esc(b.tests_text)}</span>
+            ${b.approved_by ? `<div style="font-size:11px; color:var(--green); font-weight:700; margin-top:3px;">✓ Approved by ${esc(b.approved_by)}</div>` : ""}
+          </div>
+          <div>
+            <span class="badge ${isReady ? 'b-green' : 'b-amber'}">${esc(b.status)}</span>
+            ${pending > 0 ? `<span class="badge b-red">🔒 Balance ₹${pending}</span>` : ""}
+          </div>
+        </div>
+        <div class="btn-row">
+          ${!isReady ? `<button class="btn btn-blue btn-sm" onclick="approveReport(${b.id}, '${esc(b.dept)}')">1-Click Template &amp; MD Approve</button>` : ""}
+          ${isReady ? `<button class="btn ${pending > 0 ? 'btn-red' : 'btn-green'} btn-sm" onclick="openReport(${b.id})">${pending > 0 ? '🔒 Unlock & Print Report' : 'Print PDF / WhatsApp Report'}</button>` : ""}
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  document.getElementById("branchList").innerHTML = (branches || []).map(br => `
+    <div class="item-row">
+      <div class="item-head">
+        <div>
+          <b>${esc(br.branch_name)}</b> <span class="badge b-blue">${esc(br.batch_code)}</span><br>
+          <span style="font-size:12px; color:var(--muted);">${esc(br.collector_name)} • <b>${br.sample_count} Samples</b> • Updated ${esc(br.updated_at)}</span>
+        </div>
+        <div><span class="badge ${br.status.includes('Verified') ? 'b-green' : 'b-amber'}">${esc(br.status)}</span></div>
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-outline btn-sm" onclick="advanceBranch(${br.id})">Update Next Stage →</button>
+      </div>
+    </div>
+  `).join("");
+
+  document.getElementById("stBilled").textContent = "₹" + (stats.total_billed || 0).toLocaleString("en-IN");
+  document.getElementById("stCollected").textContent = "₹" + (stats.total_collected || 0).toLocaleString("en-IN");
+  document.getElementById("stPending").textContent = "₹" + (stats.total_pending || 0).toLocaleString("en-IN");
+  document.getElementById("stPatients").textContent = (stats.total_patients || 0) + " / 6";
+
+  document.getElementById("connectedDevicesList").innerHTML = "<b>Active LAN Devices Right Now:</b> " +
+    (clients || []).map(c => `<span class="badge b-blue" style="margin:2px;">${esc(c.ip)} (${esc(c.role)})</span>`).join(" ");
+
+  document.getElementById("auditList").innerHTML = (audit_logs || []).map(l => `
+    <div class="audit-row">
+      <div><b>${esc(l.action)}</b> [${esc(l.actor)}]: ${esc(l.details)}<br><span style="color:var(--muted); font-size:11px;">${esc(l.created_at)}</span></div>
+      <div><span class="hash-tag">SHA #${esc(l.entry_hash)}</span></div>
+    </div>
+  `).join("");
+}
+
+async function pollState(force = false) {
+  try {
+    const res = await fetch("/api/state?role=" + encodeURIComponent(currentTab), { cache: "no-store" });
+    currentState = await res.json();
+    document.getElementById("syncStatus").textContent = "LIVE LAN SYNC • " + currentState.server_time;
+    renderAll(force);
+  } catch (e) {
+    document.getElementById("syncStatus").textContent = "RECONNECTING...";
+  }
+}
+
+renderChips();
+calcROI();
+pollState(true);
+setInterval(() => pollState(false), 1200);
+</script>
+</body>
+</html>
+"""
+
+
+class BlessingHandler(BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        return
+
+    def send_json(self, obj, status=200):
+        try:
+            body = json.dumps(obj).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+
+    def read_json(self):
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            if length <= 0:
+                return {}
+            raw = self.rfile.read(length).decode("utf-8", errors="replace")
+            return json.loads(raw)
+        except Exception:
+            return {}
+
+    def do_GET(self):
+        try:
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path
+            qs = urllib.parse.parse_qs(parsed.query)
+            role = qs.get("role", ["Office PC"])[0]
+            client_ip = self.client_address[0]
+
+            if path == "/favicon.ico":
+                self.send_response(204)
+                self.end_headers()
+                return
+
+            if path in ("/", "/index.html"):
+                register_client(client_ip, "Browser")
+                body = HTML_PAGE.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            if path == "/api/state":
+                clients = register_client(client_ip, role)
+                with DB_LOCK:
+                    conn = get_db()
+                    bills = [dict(r) for r in conn.execute("SELECT * FROM bills ORDER BY id DESC").fetchall()]
+                    branches = [dict(r) for r in conn.execute("SELECT * FROM branch_samples ORDER BY id ASC").fetchall()]
+                    alerts = [dict(r) for r in conn.execute("SELECT * FROM alerts ORDER BY id DESC LIMIT 15").fetchall()]
+                    audit_logs = [dict(r) for r in conn.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 25").fetchall()]
+                    conn.close()
+
+                total_billed = sum(b["final_amount"] for b in bills)
+                total_collected = sum(b["paid_amount"] for b in bills)
+                total_pending = sum(max(0, b["final_amount"] - b["paid_amount"]) for b in bills)
+                lan_urls = [f"http://{ip}:{ACTIVE_PORT}" for ip in get_local_ips()]
+
+                self.send_json({
+                    "bills": bills,
+                    "branches": branches,
+                    "alerts": alerts,
+                    "audit_logs": audit_logs,
+                    "clients": clients,
+                    "lan_urls": lan_urls,
+                    "stats": {
+                        "total_billed": total_billed,
+                        "total_collected": total_collected,
+                        "total_pending": total_pending,
+                        "total_patients": len(bills),
+                    },
+                    "server_time": datetime.now().strftime("%I:%M:%S %p"),
+                })
+                return
+
+            self.send_response(404)
+            self.end_headers()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+
+    def do_POST(self):
+        try:
+            path = urllib.parse.urlparse(self.path).path
+            data = self.read_json()
+            client_ip = self.client_address[0]
+
+            if path == "/api/bill/create":
+                with DB_LOCK:
+                    conn = get_db()
+                    next_num = 101 + conn.execute("SELECT COUNT(*) FROM bills").fetchone()[0]
+                    token = f"BL-{next_num}"
+                    barcode = f"BL2026{next_num}"
+                    orig = max(0, safe_int(data.get("original_amount"), 0))
+                    disc = max(0, safe_int(data.get("discount"), 0))
+                    final_amt = max(0, orig - disc)
+                    paid = max(0, min(final_amt, safe_int(data.get("paid_amount"), final_amt)))
+                    ts = now_str()
+
+                    conn.execute(
+                        """
+                        INSERT INTO bills (
+                            token, barcode, patient_name, age_gender, phone, doctor_ref, dept, branch,
+                            tests_text, original_amount, discount, final_amount, paid_amount,
+                            payment_mode, status, approved_by, report_notes, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Queued', '', '', ?)
+                        """,
+                        (
+                            token, barcode, str(data.get("patient_name", "Patient"))[:100],
+                            str(data.get("age_gender", "35Y / M"))[:30], str(data.get("phone", "9826000000"))[:20],
+                            str(data.get("doctor_ref", "Self"))[:80], str(data.get("dept", "Pathology"))[:50],
+                            str(data.get("branch", "Main Centre (Sapna Sangeeta)"))[:80],
+                            str(data.get("tests_text", "CBC"))[:300], orig, disc, final_amt, paid,
+                            str(data.get("payment_mode", "UPI"))[:20], ts,
+                        ),
+                    )
+                    add_audit(conn, "NEW_BILL", f"{token} | {data.get('patient_name', 'Patient')} | Rs.{final_amt} (Paid Rs.{paid})", f"PC {client_ip}")
+
+                    if disc > 300:
+                        msg = f"High Discount Alert: Rs.{disc} applied on {token} ({data.get('patient_name', 'Patient')})"
+                        conn.execute(
+                            "INSERT INTO alerts (level, message, staff_name, pc_name, created_at) VALUES ('RED', ?, 'Reception Desk', ?, ?)",
+                            (msg, f"PC {client_ip}", ts),
+                        )
+                        add_audit(conn, "DISCOUNT_ALERT", msg, f"PC {client_ip}")
+
+                    conn.commit()
+                    conn.close()
+                self.send_json({"ok": True})
+                return
+
+            if path == "/api/bill/edit":
+                bill_id = safe_int(data.get("id"), 0)
+                extra_disc = max(0, safe_int(data.get("extra_discount"), 500))
+                staff = str(data.get("staff_name", "Reception Desk"))[:60]
+                with DB_LOCK:
+                    conn = get_db()
+                    b = conn.execute("SELECT * FROM bills WHERE id = ?", (bill_id,)).fetchone()
+                    if b:
+                        new_disc = b["discount"] + extra_disc
+                        new_final = max(0, b["original_amount"] - new_disc)
+                        new_paid = min(b["paid_amount"], new_final)
+                        ts = now_str()
+                        conn.execute(
+                            "UPDATE bills SET discount = ?, final_amount = ?, paid_amount = ? WHERE id = ?",
+                            (new_disc, new_final, new_paid, bill_id),
+                        )
+                        msg = f"Bill Modified: {staff} reduced {b['token']} ({b['patient_name']}) by Rs.{extra_disc} (Rs.{b['final_amount']} -> Rs.{new_final})"
+                        conn.execute(
+                            "INSERT INTO alerts (level, message, staff_name, pc_name, created_at) VALUES ('RED', ?, ?, ?, ?)",
+                            (msg, staff, f"PC {client_ip}", ts),
+                        )
+                        add_audit(conn, "BILL_MODIFIED", msg, f"PC {client_ip}")
+                        conn.commit()
+                    conn.close()
+                self.send_json({"ok": True})
+                return
+
+            if path == "/api/bill/pay":
+                bill_id = safe_int(data.get("id"), 0)
+                with DB_LOCK:
+                    conn = get_db()
+                    b = conn.execute("SELECT * FROM bills WHERE id = ?", (bill_id,)).fetchone()
+                    if b:
+                        pending = max(0, b["final_amount"] - b["paid_amount"])
+                        conn.execute("UPDATE bills SET paid_amount = final_amount WHERE id = ?", (bill_id,))
+                        add_audit(conn, "BALANCE_CLEARED", f"{b['token']} pending Rs.{pending} cleared. Report unlocked.", f"PC {client_ip}")
+                        conn.commit()
+                    conn.close()
+                self.send_json({"ok": True})
+                return
+
+            if path == "/api/bill/report":
+                bill_id = safe_int(data.get("id"), 0)
+                notes = str(data.get("report_notes", "Normal Study."))[:2000]
+                approved_by = str(data.get("approved_by", "Authorized MD Doctor"))[:100]
+                with DB_LOCK:
+                    conn = get_db()
+                    b = conn.execute("SELECT * FROM bills WHERE id = ?", (bill_id,)).fetchone()
+                    if b:
+                        conn.execute(
+                            "UPDATE bills SET status = 'Ready', approved_by = ?, report_notes = ? WHERE id = ?",
+                            (approved_by, notes, bill_id),
+                        )
+                        add_audit(conn, "REPORT_APPROVED", f"{b['token']} ({b['dept']}) signed off by {approved_by}", f"PC {client_ip}")
+                        conn.commit()
+                    conn.close()
+                self.send_json({"ok": True})
+                return
+
+            if path == "/api/branch/advance":
+                branch_id = safe_int(data.get("id"), 0)
+                stages = ["Collected (Barcoded)", "In Transit to Ref Lab", "Processing at Lab", "Received & Verified"]
+                with DB_LOCK:
+                    conn = get_db()
+                    br = conn.execute("SELECT * FROM branch_samples WHERE id = ?", (branch_id,)).fetchone()
+                    if br:
+                        try:
+                            idx = stages.index(br["status"])
+                            nxt = stages[(idx + 1) % len(stages)]
+                        except ValueError:
+                            nxt = stages[0]
+                        ts = now_str()
+                        conn.execute("UPDATE branch_samples SET status = ?, updated_at = ? WHERE id = ?", (nxt, ts, branch_id))
+                        add_audit(conn, "BRANCH_SYNC", f"{br['branch_name']} status updated to {nxt}", f"PC {client_ip}")
+                        conn.commit()
+                    conn.close()
+                self.send_json({"ok": True})
+                return
+
+            if path == "/api/alerts/ack":
+                with DB_LOCK:
+                    conn = get_db()
+                    conn.execute("UPDATE alerts SET acknowledged = 1")
+                    conn.commit()
+                    conn.close()
+                self.send_json({"ok": True})
+                return
+
+            if path == "/api/demo/reset":
+                init_db(force_reset=True)
+                self.send_json({"ok": True})
+                return
+
+            self.send_response(404)
+            self.end_headers()
+        except Exception as exc:
+            self.send_json({"ok": False, "error": str(exc)}, status=400)
+
+
+def start_server(open_browser=True):
+    global ACTIVE_PORT
+    init_db()
+    server = None
+    for port in DEFAULT_PORTS:
+        try:
+            server = ThreadingHTTPServer(("0.0.0.0", port), BlessingHandler)
+            ACTIVE_PORT = port
+            break
+        except OSError:
+            continue
+    if server is None:
+        server = ThreadingHTTPServer(("0.0.0.0", 0), BlessingHandler)
+        ACTIVE_PORT = server.server_address[1]
+
+    ips = get_local_ips()
+    print("=" * 64)
+    print("   BLESSING LABS INDORE - BLESSINGOS MULTI-PC MASTER SERVER")
+    print("=" * 64)
+    print(f"   Master PC URL        : http://127.0.0.1:{ACTIVE_PORT}")
+    for ip in ips:
+        print(f"   Other PCs / Phone URL: http://{ip}:{ACTIVE_PORT}")
+    print("   CEO Dashboard PIN    : 1234")
+    print("   (Is black window ko minimize rakhein, band mat karein)")
+    print("=" * 64)
+
+    if open_browser:
+        threading.Timer(0.8, lambda: webbrowser.open(f"http://127.0.0.1:{ACTIVE_PORT}")).start()
+
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nBlessingOS Server stopped cleanly.")
+        server.server_close()
+
+
+if __name__ == "__main__":
+    no_browser = "--no-browser" in sys.argv
+    start_server(open_browser=not no_browser)

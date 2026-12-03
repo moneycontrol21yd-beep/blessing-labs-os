@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NexusEdge | BlessingOS 5-Minute PC Installer Vault</title>
+<style>
+  * { box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #0a2540; color: #f8fafc; padding: 16px; }
+  .box { width: 100%; max-width: 470px; background: #132f4c; border: 1px solid #1e4976; border-radius: 18px; padding: 24px; box-shadow: 0 20px 45px rgba(0,0,0,0.45); }
+  h1 { margin: 0 0 6px; font-size: 21px; color: #38bdf8; }
+  p { margin: 0 0 16px; font-size: 13px; color: #cbd5e1; line-height: 1.55; }
+  input { width: 100%; padding: 12px 14px; border-radius: 10px; border: 1px solid #335c85; background: #0a2540; color: #fff; font-size: 15px; margin-bottom: 12px; }
+  button, a.btn { width: 100%; display: block; text-align: center; text-decoration: none; padding: 13px; border: none; border-radius: 10px; font-size: 14px; font-weight: 800; cursor: pointer; margin-top: 8px; }
+  .btn-blue { background: #007cc3; color: #fff; }
+  .btn-green { background: #059669; color: #fff; }
+  .btn-outline { background: transparent; color: #cbd5e1; border: 1px solid #335c85; font-size: 13px; }
+  .err { color: #fca5a5; font-size: 12px; font-weight: 700; display: none; margin-bottom: 10px; }
+  .steps { background: #0a2540; border: 1px solid #1e4976; border-radius: 12px; padding: 14px; font-size: 12.5px; color: #e2e8f0; margin: 14px 0; line-height: 1.7; }
+  .steps b { color: #38bdf8; }
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>🔐 NexusEdge Deploy Vault</h1>
+  <p>Kisi bhi Windows 10/11 office ya cyber cafe PC par 5 minute mein <b>BlessingOS Multi-PC Server</b> chalu karne ke liye Master Password daalein.</p>
+
+  <div id="lockScreen">
+    <input id="passInput" type="password" placeholder="Enter Master Password" onkeydown="if(event.key==='Enter') unlockVault()" />
+    <div id="errMsg" class="err">Galat password! Dobara check karein.</div>
+    <button class="btn-blue" onclick="unlockVault()">Unlock Auto-Installer</button>
+    <a href="/" class="btn btn-outline">← Back to Blessing Labs Patient App</a>
+  </div>
+
+  <div id="downloadScreen" style="display:none;">
+    <div class="steps">
+      <b>5-Minute Multi-PC Setup Steps (Zero Error):</b><br>
+      1. Neeche green button dabakar <b>BlessingOS_AutoSetup.bat</b> download karein.<br>
+      2. File par double-click karein (agar Windows blue popup aaye toh <b>More info → Run anyway</b> dabayein).<br>
+      3. Wahi password daalein — Portable Python (~10 MB) aur Master Server apne aap install hokar browser mein khul jayega.<br>
+      4. <b>Zaroori:</b> Windows Firewall popup aaye toh <b>Private aur Public dono tick</b> karke <b>Allow access</b> daba dein.<br>
+      5. Browser ke upar green bar mein jo <b>LAN IP link</b> dikhega (jaise <code>http://192.168.1.15:8080</code>), wahi office ke baaki sabhi PCs aur CEO ke phone par khol dein!
+    </div>
+    <button class="btn-green" onclick="downloadInstaller()">⬇️ Download 1-Click Windows Auto-Installer (.bat)</button>
+    <a href="/" class="btn btn-outline">📱 Open Blessing Labs Patient App Demo</a>
+  </div>
+</div>
+
+<script>
+  const MASTER_PASS = "NEXUS@2026";
+
+  function unlockVault() {
+    const val = document.getElementById("passInput").value.trim();
+    if (val === MASTER_PASS) {
+      document.getElementById("lockScreen").style.display = "none";
+      document.getElementById("downloadScreen").style.display = "block";
+    } else {
+      document.getElementById("errMsg").style.display = "block";
+    }
+  }
+
+  function downloadInstaller() {
+    if (!window.location.origin || window.location.origin === "null" || window.location.protocol === "file:") {
+      alert("Please open setup.html from your live Vercel HTTPS link, not as a local file.");
+      return;
+    }
+    const engineUrl = window.location.origin + "/blessing_engine.dat";
+    const bat = String.raw`@echo off
+setlocal
+title NexusEdge - BlessingOS 5-Minute Auto Installer
+color 0B
+set "PYTHONUTF8=1"
+
+echo ================================================================
+echo    NEXUSEDGE - BLESSINGOS 5-MINUTE MULTI-PC AUTO INSTALLER
+echo ================================================================
+echo.
+set "PASS="
+set /p "PASS=Enter Master Activation Password: "
+if /I not "%PASS%"=="NEXUS@2026" goto BAD_PASS
+
+set "INSTALL_DIR=%LOCALAPPDATA%\BlessingOS"
+echo.
+echo [1/4] Preparing folder: %INSTALL_DIR%
+if not exist "%INSTALL_DIR%" mkdir "%INSTALL_DIR%"
+cd /d "%INSTALL_DIR%"
+
+set "PY_URL=https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip"
+if /I "%PROCESSOR_ARCHITECTURE%"=="x86" set "PY_URL=https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-win32.zip"
+
+if exist "%INSTALL_DIR%\python\python.exe" goto PYTHON_READY
+
+echo [2/4] Downloading Portable Python - approx 10 MB one-time...
+if exist "%INSTALL_DIR%\py.zip" del /q "%INSTALL_DIR%\py.zip" >nul 2>&1
+where curl.exe >nul 2>&1
+if errorlevel 1 goto PY_PS_DL
+curl.exe -f -L --retry 3 --progress-bar -o "%INSTALL_DIR%\py.zip" "%PY_URL%"
+if not errorlevel 1 goto PY_EXTRACT
+
+:PY_PS_DL
+powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri $env:PY_URL -OutFile ($env:INSTALL_DIR + '\py.zip')"
+
+:PY_EXTRACT
+if not exist "%INSTALL_DIR%\py.zip" goto PY_FAIL
+echo Extracting Portable Python...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Expand-Archive -LiteralPath ($env:INSTALL_DIR + '\py.zip') -DestinationPath ($env:INSTALL_DIR + '\python') -Force"
+del /q "%INSTALL_DIR%\py.zip" >nul 2>&1
+if not exist "%INSTALL_DIR%\python\python.exe" goto PY_FAIL
+goto DOWNLOAD_SERVER
+
+:PYTHON_READY
+echo [2/4] Portable Python already installed and ready.
+
+:DOWNLOAD_SERVER
+echo [3/4] Downloading BlessingOS Master Server...
+set "ENGINE_URL=__ENGINE_URL__"
+if exist "%INSTALL_DIR%\blessing_live_server.py" del /q "%INSTALL_DIR%\blessing_live_server.py" >nul 2>&1
+where curl.exe >nul 2>&1
+if errorlevel 1 goto SRV_PS_DL
+curl.exe -f -L --retry 3 -s -o "%INSTALL_DIR%\blessing_live_server.py" "%ENGINE_URL%"
+if not errorlevel 1 goto VERIFY_SERVER
+
+:SRV_PS_DL
+powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri $env:ENGINE_URL -OutFile ($env:INSTALL_DIR + '\blessing_live_server.py')"
+
+:VERIFY_SERVER
+if not exist "%INSTALL_DIR%\blessing_live_server.py" goto SRV_FAIL
+findstr /C:"BLESSINGOS MULTI-PC MASTER SERVER" "%INSTALL_DIR%\blessing_live_server.py" >nul 2>&1
+if errorlevel 1 goto SRV_CORRUPT
+
+echo [4/4] Creating Desktop Shortcut and Launcher...
+echo @echo off> "%INSTALL_DIR%\START_BLESSING_OS.bat"
+echo set "PYTHONUTF8=1">> "%INSTALL_DIR%\START_BLESSING_OS.bat"
+echo title BlessingOS - 25-PC Local Master Server>> "%INSTALL_DIR%\START_BLESSING_OS.bat"
+echo color 0A>> "%INSTALL_DIR%\START_BLESSING_OS.bat"
+echo cd /d "%INSTALL_DIR%">> "%INSTALL_DIR%\START_BLESSING_OS.bat"
+echo "%INSTALL_DIR%\python\python.exe" "%INSTALL_DIR%\blessing_live_server.py">> "%INSTALL_DIR%\START_BLESSING_OS.bat"
+echo pause>> "%INSTALL_DIR%\START_BLESSING_OS.bat"
+
+netsh advfirewall firewall add rule name="BlessingOS LAN Ports" dir=in action=allow protocol=TCP localport=8080,8085,8090,8095,8888 >nul 2>&1
+netsh advfirewall firewall add rule name="BlessingOS Python Engine" dir=in action=allow program="%INSTALL_DIR%\python\python.exe" enable=yes >nul 2>&1
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=(New-Object -COM WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop') + '\BlessingOS Server.lnk'); $s.TargetPath=($env:INSTALL_DIR + '\START_BLESSING_OS.bat'); $s.WorkingDirectory=$env:INSTALL_DIR; $s.Save()" >nul 2>&1
+
+echo.
+echo ================================================================
+echo   SETUP 100%% COMPLETE - STARTING BLESSINGOS MASTER SERVER...
+echo   Windows Firewall popup aaye toh Private + Public tick karke
+echo   ALLOW ACCESS daba dein taaki baaki sabhi PCs jud sakein.
+echo ================================================================
+echo.
+"%INSTALL_DIR%\python\python.exe" "%INSTALL_DIR%\blessing_live_server.py"
+pause
+exit /b 0
+
+:BAD_PASS
+echo.
+echo [ERROR] Galat Password. Access Denied.
+pause
+exit /b 1
+
+:PY_FAIL
+echo.
+echo [ERROR] Portable Python download ya extract fail hua. Internet check karke dobara chalayein.
+pause
+exit /b 1
+
+:SRV_FAIL
+echo.
+echo [ERROR] BlessingOS Server download fail hua. Vercel link ya internet check karein.
+pause
+exit /b 1
+
+:SRV_CORRUPT
+echo.
+echo [ERROR] Server file incomplete ya missing hai. Verify karein ki blessing_engine.dat Vercel par upload hua hai.
+pause
+exit /b 1
+`.replace("__ENGINE_URL__", engineUrl).replace(/\n/g, "\r\n");
+
+    const blob = new Blob([bat], { type: "application/octet-stream" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "BlessingOS_AutoSetup.bat";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+</script>
+</body>
+</html>

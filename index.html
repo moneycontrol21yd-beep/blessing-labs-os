@@ -1,0 +1,738 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#007CC3" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>Blessing Labs — Indore | Fast &amp; Accurate Diagnostics</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            appbg: '#F4F7FA',
+            brand: '#007CC3',
+            navy: '#0A2540',
+            accent: '#E53935',
+            emerald: '#059669',
+            borderline: '#E6EDF5',
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    * { -webkit-tap-highlight-color: transparent; box-sizing: border-box; }
+    html, body { background: #E8EEF5; color: #0A2540; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 0; }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .app-shell { max-width: 480px; min-height: 100vh; margin: 0 auto; background: #F4F7FA; position: relative; overflow-x: hidden; }
+    @media (min-width: 500px) { .app-shell { box-shadow: 0 0 44px rgba(10,37,64,0.14); border-left: 1px solid #DCE5F0; border-right: 1px solid #DCE5F0; } }
+    @media print {
+      body * { visibility: hidden; }
+      #printable-report, #printable-report * { visibility: visible; }
+      #printable-report { position: fixed; inset: 0; background: #fff !important; padding: 20px !important; width: 100%; }
+    }
+  </style>
+</head>
+<body class="antialiased">
+  <div class="app-shell flex flex-col">
+
+    <!-- TOP BAR -->
+    <header class="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-borderline px-3.5 py-2.5">
+      <div class="flex items-center justify-between gap-2">
+        <button onclick="switchTab('home')" class="flex items-center gap-2 text-left shrink-0">
+          <div class="w-9 h-9 rounded-xl bg-white border border-borderline flex items-center justify-center shrink-0">
+            <svg class="w-7 h-7" viewBox="0 0 40 40" fill="none">
+              <path d="M13 7V24.5C13 28.64 16.36 32 20.5 32C24.64 32 28 28.64 28 24.5V19.5" stroke="#007CC3" stroke-width="3.6" stroke-linecap="round"/>
+              <path d="M19.5 7V16.5H29" stroke="#E53935" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M15 36C18.2 37.3 22.8 37.3 26 36" stroke="#E53935" stroke-width="2.4" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <div class="leading-none">
+            <div class="text-[17px] font-extrabold tracking-tight"><span class="text-brand">blessing</span> <span class="text-accent">labs</span></div>
+            <p class="text-[9.5px] font-semibold text-slate-500 mt-0.5">Fast &amp; Accurate.. • Indore</p>
+          </div>
+        </button>
+
+        <button onclick="openLocalityModal()" class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-appbg border border-borderline max-w-[132px]">
+          <span class="w-2 h-2 rounded-full bg-emerald shrink-0"></span>
+          <span id="top-locality-label" class="text-[11px] font-bold text-navy truncate">Sapna Sangeeta</span>
+          <span class="text-[10px] text-slate-400">▾</span>
+        </button>
+
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button id="lang-btn" onclick="toggleLanguage()" class="px-2 py-1.5 rounded-lg bg-appbg border border-borderline text-[11px] font-extrabold text-navy">EN/हिं</button>
+          <button onclick="openCheckoutSheet()" class="relative w-9 h-9 rounded-xl bg-navy text-white flex items-center justify-center">
+            🛒
+            <span id="top-cart-badge" class="hidden absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-accent text-white text-[9.5px] font-extrabold flex items-center justify-center border-2 border-white">0</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="flex-1 pb-32">
+
+      <!-- TAB 1: HOME -->
+      <section id="tab-home" class="tab-panel px-3.5 pt-3 space-y-4">
+        <div class="sticky top-[57px] z-30 bg-appbg/95 pb-1 pt-0.5 -mx-3.5 px-3.5">
+          <div class="relative flex items-center">
+            <input id="home-search-input" type="text" autocomplete="off" placeholder="Search CBC, Thyroid, HbA1c, Sonography, 2D Echo..." class="w-full pl-3.5 pr-9 py-2.5 rounded-xl bg-white border border-borderline text-xs font-medium text-navy focus:outline-none focus:border-brand" />
+            <button id="home-search-clear" onclick="clearHomeSearch()" class="hidden absolute right-2.5 w-6 h-6 rounded-full bg-slate-100 text-slate-500 text-xs font-bold">✕</button>
+          </div>
+          <div id="home-search-results" class="hidden mt-1.5 max-h-64 overflow-y-auto rounded-2xl bg-white border border-borderline shadow-lg divide-y divide-borderline"></div>
+        </div>
+
+        <!-- Instant Hero Card -->
+        <div class="rounded-2xl overflow-hidden shadow-sm border border-borderline bg-white">
+          <div class="p-4 text-white" style="background: linear-gradient(135deg, #0A2540 0%, #007CC3 100%);">
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/15 text-[10px] font-extrabold">
+              <span class="w-1.5 h-1.5 rounded-full bg-green-400"></span> 60-Min Home Collection • 6 Indore Centres
+            </span>
+            <p class="text-[10.5px] font-bold text-sky-200 uppercase tracking-wide mt-3" data-i18n="heroTag">Apne Indore ki Apni Lab</p>
+            <h1 class="text-lg font-extrabold leading-tight mt-0.5" data-i18n="heroTitle">Fast &amp; Accurate Pathology, Sonography, 2D Echo &amp; X-Ray</h1>
+            <p class="text-[11px] text-sky-100 mt-1.5">39 Sapna Sangeeta Road • Open 365 Days • 4.8★ (13,000+ Indore Patients)</p>
+          </div>
+          <div class="p-3 bg-white flex items-center gap-2">
+            <button onclick="switchTab('tests')" class="flex-1 py-2.5 px-3 rounded-xl bg-brand text-white text-xs font-extrabold" data-i18n="ctaBookBlood">Book Blood Test</button>
+            <button onclick="openRxModal()" class="flex-1 py-2.5 px-3 rounded-xl bg-appbg text-navy border border-borderline text-xs font-extrabold" data-i18n="ctaUploadRx">📄 Upload Prescription</button>
+          </div>
+        </div>
+
+        <!-- Quick Actions -->
+        <div class="grid grid-cols-4 gap-2">
+          <button onclick="openRxModal()" class="rounded-2xl bg-white border border-borderline p-2.5 text-center">
+            <div class="w-9 h-9 mx-auto rounded-xl bg-rose-50 flex items-center justify-center text-base mb-1">📄</div>
+            <p class="text-[10.5px] font-bold text-navy">Upload Rx</p>
+          </button>
+          <button onclick="openTestsWithFilter('radiology')" class="rounded-2xl bg-white border border-borderline p-2.5 text-center">
+            <div class="w-9 h-9 mx-auto rounded-xl bg-sky-50 flex items-center justify-center text-base mb-1">🩻</div>
+            <p class="text-[10.5px] font-bold text-navy">Radiology</p>
+          </button>
+          <a href="tel:+917880002488" class="rounded-2xl bg-white border border-borderline p-2.5 text-center">
+            <div class="w-9 h-9 mx-auto rounded-xl bg-emerald-50 flex items-center justify-center text-base mb-1">📞</div>
+            <p class="text-[10.5px] font-bold text-navy">Free Call</p>
+          </a>
+          <a href="https://wa.me/917880002488?text=Namaste%20Blessing%20Labs%20Indore%2C%20I%20want%20to%20book%20a%20test." target="_blank" class="rounded-2xl bg-white border border-borderline p-2.5 text-center">
+            <div class="w-9 h-9 mx-auto rounded-xl bg-emerald-50 flex items-center justify-center text-base mb-1">💬</div>
+            <p class="text-[10.5px] font-bold text-navy">WhatsApp</p>
+          </a>
+        </div>
+
+        <!-- Blessing AI Pill -->
+        <button onclick="switchTab('ai')" class="w-full rounded-2xl bg-navy text-white px-3.5 py-2.5 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-8 h-8 rounded-xl bg-brand/30 flex items-center justify-center text-sm shrink-0">✨</span>
+            <div class="text-left min-w-0">
+              <p class="text-xs font-extrabold truncate">Ask Blessing AI Health Guide</p>
+              <p class="text-[10px] text-sky-200 truncate">Test rates, prep instructions &amp; report summary</p>
+            </div>
+          </div>
+          <span class="px-2.5 py-1 rounded-lg bg-brand text-white text-[10.5px] font-extrabold shrink-0">Chat →</span>
+        </button>
+
+        <!-- Categories Grid -->
+        <div class="grid grid-cols-2 gap-2.5">
+          <div onclick="openTestsWithFilter('men')" class="cursor-pointer rounded-2xl p-3 text-white" style="background:linear-gradient(135deg,#0A2540,#1E40AF);">
+            <div class="text-2xl mb-1">👨🏽</div>
+            <p class="text-xs font-extrabold">Men's Health</p>
+            <p class="text-[10px] text-sky-200">Heart, Liver &amp; Vitality</p>
+          </div>
+          <div onclick="openTestsWithFilter('women')" class="cursor-pointer rounded-2xl p-3 text-white" style="background:linear-gradient(135deg,#831843,#DB2777);">
+            <div class="text-2xl mb-1">👩🏽</div>
+            <p class="text-xs font-extrabold">Women's Health</p>
+            <p class="text-[10px] text-pink-100">Thyroid, PCOD &amp; Iron</p>
+          </div>
+          <div onclick="openTestsWithFilter('senior')" class="cursor-pointer rounded-2xl p-3 text-white" style="background:linear-gradient(135deg,#064E3B,#059669);">
+            <div class="text-2xl mb-1">👴🏽</div>
+            <p class="text-xs font-extrabold">Senior Parents</p>
+            <p class="text-[10px] text-emerald-100">60+ Preventive Care</p>
+          </div>
+          <div onclick="openTestsWithFilter('radiology')" class="cursor-pointer rounded-2xl p-3 text-white" style="background:linear-gradient(135deg,#1E3A8A,#007CC3);">
+            <div class="text-2xl mb-1">🩻</div>
+            <p class="text-xs font-extrabold">Echo &amp; Sonography</p>
+            <p class="text-[10px] text-sky-100">MD Radiologist Scans</p>
+          </div>
+        </div>
+
+        <!-- Popular Health Packages -->
+        <div class="space-y-2.5">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-[15px] font-extrabold text-navy" data-i18n="packagesTitle">Popular Health Packages</h2>
+              <p class="text-[11px] text-slate-500">Transparent Indore rates • Free home pickup</p>
+            </div>
+            <button onclick="openTestsWithFilter('packages')" class="text-xs font-bold text-brand">View All →</button>
+          </div>
+          <div id="home-packages-list" class="space-y-2.5"></div>
+        </div>
+
+        <!-- Radiology Hub -->
+        <div class="space-y-2.5">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-[15px] font-extrabold text-navy" data-i18n="radTitle">Radiology &amp; Imaging Hub</h2>
+              <p class="text-[11px] text-slate-500">Sonography, 2D Echo, Digital X-Ray &amp; Doppler</p>
+            </div>
+            <button onclick="openTestsWithFilter('radiology')" class="text-xs font-bold text-brand">All Scans →</button>
+          </div>
+          <div id="home-radiology-list" class="flex gap-3 overflow-x-auto no-scrollbar pb-1"></div>
+        </div>
+
+        <!-- MD Specialist Panel Strip -->
+        <div class="rounded-2xl bg-white border border-borderline p-3.5 space-y-2.5">
+          <div class="flex items-center gap-3">
+            <div class="w-12 h-12 rounded-2xl bg-sky-50 text-2xl flex items-center justify-center shrink-0">🩺</div>
+            <div>
+              <span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald text-[9.5px] font-extrabold">CONSULTANT-REVIEWED REPORTS</span>
+              <h3 class="text-xs font-extrabold text-navy mt-1">5 Senior MD Pathology &amp; Radiology Specialists</h3>
+              <p class="text-[10.5px] text-slate-500 mt-0.5">Dr. Anup Gupta • Dr. Qutubuddin Chahwala • Dr. Punit Agrawal • Dr. Prashant Agrawal • Dr. Hariprasad D</p>
+            </div>
+          </div>
+          <div class="grid grid-cols-3 gap-2 pt-2 border-t border-borderline text-center">
+            <div class="bg-appbg rounded-xl p-2"><p class="text-xs font-extrabold text-navy">6 Centres</p><p class="text-[9.5px] text-slate-500">Across Indore</p></div>
+            <div class="bg-appbg rounded-xl p-2"><p class="text-xs font-extrabold text-emerald">365 Days</p><p class="text-[9.5px] text-slate-500">Open Daily</p></div>
+            <div class="bg-appbg rounded-xl p-2"><p class="text-xs font-extrabold text-brand">4.8 ★</p><p class="text-[9.5px] text-slate-500">13,000+ Reviews</p></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: TESTS -->
+      <section id="tab-tests" class="tab-panel hidden px-3.5 pt-3 space-y-3">
+        <div>
+          <h2 class="text-base font-extrabold text-navy">Lab Tests, Packages &amp; Scans</h2>
+          <p class="text-[11px] text-slate-500">Published Indore rates • Apply <strong class="text-emerald">INDORE20</strong> at checkout</p>
+        </div>
+        <div id="tests-filter-pills" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1"></div>
+        <div id="tests-catalog-list" class="space-y-2.5"></div>
+      </section>
+
+      <!-- TAB 3: BLESSING AI -->
+      <section id="tab-ai" class="tab-panel hidden flex flex-col h-[calc(100vh-124px)]">
+        <div class="bg-white border-b border-borderline px-3.5 py-2.5 flex items-center justify-between">
+          <div class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-xl bg-navy text-white flex items-center justify-center text-base">✨</div>
+            <div>
+              <h2 class="text-xs font-extrabold text-navy">Blessing AI Assistant</h2>
+              <p class="text-[10.5px] text-slate-500">Hinglish &amp; English Booking &amp; Prep Guide</p>
+            </div>
+          </div>
+          <button onclick="resetAiChat()" class="px-2.5 py-1 rounded-lg bg-appbg border border-borderline text-[10.5px] font-bold text-slate-600">Clear</button>
+        </div>
+        <div class="bg-appbg border-b border-borderline px-3 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <button onclick="sendAiPrompt('Thakan aur kamzori lag rahi hai')" class="px-2.5 py-1.5 rounded-full bg-white border border-borderline text-[11px] font-bold text-navy whitespace-nowrap">⚡ Thakan &amp; Kamzori</button>
+          <button onclick="sendAiPrompt('Thyroid aur Sugar test rate?')" class="px-2.5 py-1.5 rounded-full bg-white border border-borderline text-[11px] font-bold text-navy whitespace-nowrap">🩸 Thyroid &amp; Sugar rate</button>
+          <button onclick="sendAiPrompt('Sonography ke pehle kya karein?')" class="px-2.5 py-1.5 rounded-full bg-white border border-borderline text-[11px] font-bold text-navy whitespace-nowrap">🩻 Sonography prep</button>
+          <button onclick="sendAiPrompt('Parents ke liye full body package')" class="px-2.5 py-1.5 rounded-full bg-white border border-borderline text-[11px] font-bold text-navy whitespace-nowrap">👴 Parents full body</button>
+        </div>
+        <div id="ai-chat-messages" class="flex-1 overflow-y-auto p-3.5 space-y-3"></div>
+        <div class="bg-white border-t border-borderline px-3 py-2 space-y-1">
+          <p class="text-[9.5px] text-slate-400 text-center">Informational guidance only — clinical reports are always reviewed by MD specialists.</p>
+          <form onsubmit="handleAiForm(event)" class="flex items-center gap-2">
+            <input id="ai-chat-input" type="text" autocomplete="off" placeholder="Ask about test rates, fasting prep, or packages..." class="flex-1 px-3 py-2.5 rounded-xl bg-appbg border border-borderline text-xs" />
+            <button type="submit" class="px-3.5 py-2.5 rounded-xl bg-brand text-white text-xs font-extrabold">Send</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- TAB 4: TRACK & REPORTS -->
+      <section id="tab-track" class="tab-panel hidden px-3.5 pt-3 space-y-3.5">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-base font-extrabold text-navy">Live Sample &amp; Report Tracker</h2>
+            <p class="text-[11px] text-slate-500">Barcoded real-time tracking across Indore</p>
+          </div>
+          <span id="track-order-badge" class="px-2.5 py-1 rounded-lg bg-sky-50 text-brand text-[11px] font-extrabold">#BL-IND-4821</span>
+        </div>
+
+        <div class="rounded-2xl bg-white border border-borderline p-3.5 flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <div class="w-11 h-11 rounded-full bg-sky-50 text-xl flex items-center justify-center border border-brand/20">🧪</div>
+            <div>
+              <h3 class="text-xs font-extrabold text-navy">Rahul Verma <span class="text-emerald">4.9★</span></h3>
+              <p class="text-[10.5px] text-slate-500">Certified Phlebotomist • Indore Home Collection</p>
+            </div>
+          </div>
+          <a href="tel:+917880002488" class="px-3 py-2 rounded-xl bg-brand text-white text-[11px] font-extrabold">📞 Call</a>
+        </div>
+
+        <div class="rounded-2xl bg-white border border-borderline p-4 space-y-3.5">
+          <div class="border-b border-borderline pb-2 flex items-start justify-between">
+            <div>
+              <p class="text-[10px] font-bold text-slate-400 uppercase">Active Order</p>
+              <h3 id="track-order-title" class="text-xs font-extrabold text-navy mt-0.5">Complete Health Checkup</h3>
+              <p id="track-order-meta" class="text-[10.5px] text-slate-500">Home Collection • Sapna Sangeeta, Indore</p>
+            </div>
+            <span id="track-step-pill" class="px-2 py-0.5 rounded-full bg-sky-50 text-brand text-[10px] font-extrabold">Step 2/5</span>
+          </div>
+          <div id="track-steps-list" class="space-y-3"></div>
+          <div class="flex gap-2 pt-2 border-t border-borderline">
+            <button onclick="simulateNextTrackStep()" class="flex-1 py-2.5 rounded-xl bg-brand text-white text-xs font-extrabold">⚡ Simulate Next Stage</button>
+            <button onclick="resetTrackSteps()" class="px-3.5 py-2.5 rounded-xl bg-appbg border border-borderline text-navy text-xs font-bold">Reset</button>
+          </div>
+        </div>
+
+        <div class="rounded-2xl bg-navy text-white p-4 space-y-3">
+          <span class="px-2 py-0.5 rounded bg-emerald/25 text-emerald-300 text-[9.5px] font-extrabold">SECURE DIGITAL REPORT LOCKER</span>
+          <h3 class="text-sm font-extrabold">MD-Verified Smart Health Report</h3>
+          <p class="text-[11px] text-slate-300">Visual reference gauges + anytime PDF download + AI summary</p>
+          <div class="flex gap-2">
+            <button onclick="openSmartReportModal()" class="flex-1 py-2.5 rounded-xl bg-white text-navy text-xs font-extrabold">👁️ View Smart Report</button>
+            <button onclick="explainReportWithAI()" class="flex-1 py-2.5 rounded-xl bg-brand text-white text-xs font-extrabold">✨ Explain with AI</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: PROFILE & CENTRES -->
+      <section id="tab-profile" class="tab-panel hidden px-3.5 pt-3 space-y-3.5">
+        <div class="rounded-2xl bg-white border border-borderline p-4 space-y-3">
+          <div class="flex items-center gap-3">
+            <div class="w-11 h-11 rounded-full bg-brand/10 text-brand font-extrabold flex items-center justify-center">AS</div>
+            <div>
+              <h2 class="text-sm font-extrabold text-navy">Aarav Sharma</h2>
+              <p id="profile-address-text" class="text-[11px] text-slate-500">Sapna Sangeeta, Indore, MP</p>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-2 pt-2 border-t border-borderline text-[11px]">
+            <button onclick="openLocalityModal()" class="py-2 px-3 rounded-xl bg-appbg border border-borderline font-bold text-navy text-left">📍 Change Locality</button>
+            <a href="tel:+917880002488" class="py-2 px-3 rounded-xl bg-appbg border border-borderline font-bold text-navy text-left">📞 +91 78800 02488</a>
+          </div>
+        </div>
+
+        <div class="rounded-2xl bg-white border border-borderline p-4 space-y-2">
+          <h3 class="text-xs font-extrabold text-navy uppercase">Blessing Labs — 6 Indore Locations</h3>
+          <div class="text-[11.5px] text-slate-600 space-y-1.5">
+            <div class="p-2 rounded-xl bg-appbg"><b>Main Centre:</b> Above Upvas, 39 Sapna Sangeeta Rd</div>
+            <div class="p-2 rounded-xl bg-appbg"><b>Reference Lab:</b> 30-A, Sarvoday Nagar, Laha Mandi Rd</div>
+            <div class="p-2 rounded-xl bg-appbg"><b>Partner Centres:</b> Choithram Mandi • Khatiwala Tank • Gulmarg Complex • Bholaram Ustad Marg</div>
+          </div>
+        </div>
+
+        <div class="rounded-2xl bg-white border border-borderline p-4 space-y-2">
+          <h3 class="text-xs font-extrabold text-navy uppercase">Recent Bookings</h3>
+          <div id="profile-orders-list" class="space-y-2"></div>
+        </div>
+
+        <div class="rounded-2xl bg-white border border-borderline p-4 space-y-1.5">
+          <h3 class="text-xs font-extrabold text-navy uppercase">Blessing Labs Digital Care</h3>
+          <p class="text-[11px] text-slate-500">Fast &amp; Accurate Diagnostics • Open 365 Days • Powered by NexusEdge</p>
+        </div>
+      </section>
+    </main>
+
+    <!-- FLOATING CART BAR -->
+    <div id="sticky-cart-bar" class="hidden fixed bottom-[64px] left-1/2 -translate-x-1/2 w-[calc(100%-24px)] max-w-[456px] z-30">
+      <div onclick="openCheckoutSheet()" class="cursor-pointer rounded-2xl bg-navy text-white px-3.5 py-2.5 shadow-xl flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5">
+          <span id="sticky-cart-count" class="w-8 h-8 rounded-xl bg-brand text-white text-xs font-extrabold flex items-center justify-center">0</span>
+          <div>
+            <span id="sticky-cart-total" class="text-sm font-extrabold tabular-nums">₹0</span>
+            <p class="text-[10px] text-slate-300">Free 60-min Indore pickup</p>
+          </div>
+        </div>
+        <span class="px-3.5 py-2 rounded-xl bg-accent text-white text-[11px] font-extrabold">Checkout →</span>
+      </div>
+    </div>
+
+    <!-- BOTTOM NAV -->
+    <nav class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[480px] bg-white border-t border-borderline z-40 px-1.5 py-1.5">
+      <div class="grid grid-cols-5 gap-1">
+        <button onclick="switchTab('home')" data-tab="home" class="nav-btn flex flex-col items-center py-1 rounded-xl text-brand bg-sky-50 font-extrabold"><span class="text-[17px]">🏠</span><span class="text-[10px] mt-0.5">Home</span></button>
+        <button onclick="switchTab('tests')" data-tab="tests" class="nav-btn flex flex-col items-center py-1 rounded-xl text-slate-500 font-semibold"><span class="text-[17px]">🩸</span><span class="text-[10px] mt-0.5">Tests</span></button>
+        <button onclick="switchTab('ai')" data-tab="ai" class="nav-btn flex flex-col items-center py-1 rounded-xl text-slate-500 font-semibold"><span class="text-[17px]">✨</span><span class="text-[10px] mt-0.5">AI Guide</span></button>
+        <button onclick="switchTab('track')" data-tab="track" class="nav-btn flex flex-col items-center py-1 rounded-xl text-slate-500 font-semibold"><span class="text-[17px]">📊</span><span class="text-[10px] mt-0.5">Track</span></button>
+        <button onclick="switchTab('profile')" data-tab="profile" class="nav-btn flex flex-col items-center py-1 rounded-xl text-slate-500 font-semibold"><span class="text-[17px]">👤</span><span class="text-[10px] mt-0.5">Centres</span></button>
+      </div>
+    </nav>
+  </div>
+
+  <!-- MODALS -->
+  <div id="locality-modal" class="hidden fixed inset-0 z-50 bg-navy/60 flex items-end justify-center">
+    <div class="w-full max-w-[480px] bg-white rounded-t-3xl p-4 space-y-3">
+      <div class="flex items-center justify-between border-b border-borderline pb-2">
+        <h3 class="text-sm font-extrabold text-navy">Select Indore Locality</h3>
+        <button onclick="closeLocalityModal()" class="w-8 h-8 rounded-full bg-appbg font-bold">✕</button>
+      </div>
+      <div id="locality-grid" class="grid grid-cols-2 gap-2"></div>
+    </div>
+  </div>
+
+  <div id="rx-modal" class="hidden fixed inset-0 z-50 bg-navy/60 flex items-end justify-center">
+    <div class="w-full max-w-[480px] bg-white rounded-t-3xl p-4 space-y-3">
+      <div class="flex items-center justify-between border-b border-borderline pb-2">
+        <h3 class="text-sm font-extrabold text-navy">📄 Upload Doctor's Prescription</h3>
+        <button onclick="closeRxModal()" class="w-8 h-8 rounded-full bg-appbg font-bold">✕</button>
+      </div>
+      <label class="block cursor-pointer rounded-2xl border-2 border-dashed border-brand/40 bg-sky-50/50 p-4 text-center">
+        <input type="file" accept="image/*" class="hidden" onchange="handleRxPreview(event)" />
+        <div id="rx-empty-state"><div class="text-2xl">📸</div><p class="text-xs font-extrabold text-brand mt-1">Tap to Choose Prescription Photo</p></div>
+        <div id="rx-preview-box" class="hidden"><img id="rx-preview-img" class="max-h-36 mx-auto rounded-xl" /><p id="rx-file-name" class="text-[11px] font-bold text-emerald mt-1"></p></div>
+      </label>
+      <input id="rx-mobile" type="tel" maxlength="10" placeholder="Enter 10-digit mobile number" class="w-full px-3 py-2.5 rounded-xl bg-appbg border border-borderline text-xs font-semibold" />
+      <button onclick="submitRxUpload()" class="w-full py-3 rounded-xl bg-accent text-white text-xs font-extrabold">Send Rx on WhatsApp</button>
+    </div>
+  </div>
+
+  <div id="checkout-sheet" class="hidden fixed inset-0 z-50 bg-navy/60 flex items-end justify-center">
+    <div class="w-full max-w-[480px] bg-white rounded-t-3xl max-h-[88vh] overflow-y-auto p-4 space-y-3.5">
+      <div class="flex items-center justify-between border-b border-borderline pb-2">
+        <h3 class="text-sm font-extrabold text-navy">Express Checkout — Blessing Labs</h3>
+        <button onclick="closeCheckoutSheet()" class="w-8 h-8 rounded-full bg-appbg font-bold">✕</button>
+      </div>
+      <div id="ck-items-list" class="space-y-2"></div>
+      <div class="flex gap-2">
+        <input id="ck-coupon-input" type="text" placeholder="Coupon: INDORE20" class="flex-1 px-3 py-2 rounded-xl bg-appbg border border-borderline text-xs font-bold uppercase" />
+        <button onclick="applyCheckoutCoupon()" class="px-4 py-2 rounded-xl bg-navy text-white text-xs font-extrabold">Apply</button>
+      </div>
+      <p id="ck-coupon-msg" class="text-[10.5px] font-bold"></p>
+      <input id="ck-name" type="text" value="Aarav Sharma" placeholder="Patient Full Name" class="w-full px-3 py-2.5 rounded-xl bg-appbg border border-borderline text-xs" />
+      <div class="grid grid-cols-2 gap-2">
+        <input id="ck-phone" type="tel" maxlength="10" placeholder="10-digit Mobile" class="px-3 py-2.5 rounded-xl bg-appbg border border-borderline text-xs" />
+        <select id="ck-locality" class="px-3 py-2.5 rounded-xl bg-appbg border border-borderline text-xs"></select>
+      </div>
+      <input id="ck-address" type="text" placeholder="House No / Landmark in Indore" class="w-full px-3 py-2.5 rounded-xl bg-appbg border border-borderline text-xs" />
+      <div id="ck-slots-grid" class="grid grid-cols-2 gap-2"></div>
+      <div class="rounded-2xl bg-appbg border border-borderline p-3 text-xs space-y-1">
+        <div class="flex justify-between"><span>Home Collection (Indore)</span><span class="text-emerald font-bold">FREE</span></div>
+        <div class="flex justify-between font-extrabold text-sm pt-1 border-t border-borderline"><span>Total Payable</span><span id="ck-payable" class="tabular-nums">₹0</span></div>
+      </div>
+      <button onclick="confirmWhatsAppBooking()" class="w-full py-3.5 rounded-xl bg-emerald text-white text-xs font-extrabold">💬 Confirm Booking (+91 78800 02488)</button>
+    </div>
+  </div>
+
+  <div id="smart-report-modal" class="hidden fixed inset-0 z-50 bg-navy/70 flex items-center justify-center p-3">
+    <div class="w-full max-w-[460px] bg-white rounded-3xl max-h-[90vh] overflow-y-auto shadow-2xl">
+      <div id="printable-report" class="p-4 space-y-3">
+        <div class="flex items-start justify-between border-b border-borderline pb-2">
+          <div>
+            <div class="text-base font-extrabold"><span class="text-brand">blessing</span> <span class="text-accent">labs</span></div>
+            <p class="text-[10px] text-slate-500">39 Sapna Sangeeta Road, Indore • Consultant-Reviewed</p>
+          </div>
+          <span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald text-[9.5px] font-extrabold">MD VERIFIED</span>
+        </div>
+        <div class="grid grid-cols-2 gap-1.5 rounded-xl bg-appbg p-2.5 text-[11px] border border-borderline">
+          <div>Patient: <strong>Aarav Sharma (32M)</strong></div>
+          <div>Order: <strong id="rep-order-id">BL-IND-4821</strong></div>
+          <div>Department: <strong>Pathology</strong></div>
+          <div>Verified: <strong>Dr. Q. Chahwala, MD</strong></div>
+        </div>
+        <div class="space-y-2 text-xs">
+          <div class="p-2.5 rounded-xl border border-borderline"><div class="flex justify-between font-bold"><span>Hemoglobin (CBC)</span><span class="text-emerald">14.6 g/dL • Normal</span></div><div class="h-2 rounded-full bg-slate-100 mt-1"><div class="h-full bg-emerald rounded-full" style="width:70%"></div></div></div>
+          <div class="p-2.5 rounded-xl border border-amber-200 bg-amber-50/40"><div class="flex justify-between font-bold"><span>HbA1c (3-Mo Sugar)</span><span class="text-amber-700">6.0% • Borderline</span></div><div class="h-2 rounded-full bg-slate-100 mt-1"><div class="h-full bg-amber-500 rounded-full" style="width:74%"></div></div></div>
+          <div class="p-2.5 rounded-xl border border-borderline"><div class="flex justify-between font-bold"><span>TSH (Thyroid)</span><span class="text-emerald">2.2 µIU/mL • Normal</span></div><div class="h-2 rounded-full bg-slate-100 mt-1"><div class="h-full bg-emerald rounded-full" style="width:48%"></div></div></div>
+          <div class="p-2.5 rounded-xl border border-rose-200 bg-rose-50/40"><div class="flex justify-between font-bold"><span>Vitamin B12</span><span class="text-accent">182 pg/mL • Low</span></div><div class="h-2 rounded-full bg-slate-100 mt-1"><div class="h-full bg-accent rounded-full" style="width:26%"></div></div></div>
+        </div>
+      </div>
+      <div class="px-4 pb-4 flex flex-wrap gap-2">
+        <button onclick="explainReportWithAI()" class="w-full py-2.5 rounded-xl bg-navy text-white text-xs font-extrabold">✨ Explain with Blessing AI</button>
+        <button onclick="window.print()" class="flex-1 py-2.5 rounded-xl bg-brand text-white text-xs font-extrabold">🖨️ Print / Save PDF</button>
+        <button onclick="closeSmartReportModal()" class="px-4 py-2.5 rounded-xl bg-appbg border border-borderline text-navy text-xs font-bold">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-[60] max-w-[340px] w-[88%] rounded-xl bg-navy text-white px-4 py-2.5 text-xs font-bold shadow-xl text-center"></div>
+
+  <script>
+    const INDORE_LOCALITIES = ['Sapna Sangeeta', 'Vijay Nagar', 'Palasia', 'Khatiwala Tank', 'Choithram Mandi', 'Bhawarkua', 'Nipaniya', 'Rau'];
+    const PACKAGES = [
+      { id: 'pkg-general', type: 'packages', name: 'General Health Checkup', params: '45+ Parameters', price: 2000, mrp: 2800, fasting: '8–10 hrs fasting', reportTime: '6 hrs', tags: ['packages', 'all', 'men', 'women'] },
+      { id: 'pkg-complete', type: 'packages', name: 'Complete Health Checkup', params: '82+ Parameters', price: 4500, mrp: 6500, fasting: '10–12 hrs fasting', reportTime: '8–12 hrs', tags: ['packages', 'all', 'senior', 'men', 'women'] },
+      { id: 'pkg-senior', type: 'packages', name: 'Senior Citizen Care Pack', params: '78 Parameters', price: 3200, mrp: 4800, fasting: '10 hrs fasting', reportTime: '8 hrs', tags: ['packages', 'all', 'senior'] }
+    ];
+    const BLOOD_TESTS = [
+      { id: 't-cbc', type: 'blood', name: 'Complete Blood Count (CBC)', sub: 'Hb, WBC, RBC, Platelets', price: 300, mrp: 400, fasting: 'No fasting', reportTime: '4 hrs', tags: ['blood', 'all', 'men', 'women', 'senior'] },
+      { id: 't-fbs', type: 'blood', name: 'Fasting Blood Sugar (FBS)', sub: 'Morning glucose screening', price: 100, mrp: 150, fasting: '8 hrs fasting', reportTime: '3 hrs', tags: ['blood', 'all', 'senior'] },
+      { id: 't-tsh', type: 'blood', name: 'TSH (Thyroid Stimulating)', sub: 'Thyroid screening', price: 350, mrp: 450, fasting: 'No fasting', reportTime: '4 hrs', tags: ['blood', 'all', 'women'] },
+      { id: 't-thyroid', type: 'blood', name: 'Thyroid Profile (T3, T4, TSH)', sub: 'Complete thyroid panel', price: 700, mrp: 900, fasting: 'No fasting', reportTime: '6 hrs', tags: ['blood', 'all', 'women'] },
+      { id: 't-lipid', type: 'blood', name: 'Lipid Profile (Cholesterol)', sub: 'HDL, LDL, Triglycerides', price: 700, mrp: 950, fasting: '10 hrs fasting', reportTime: '6 hrs', tags: ['blood', 'all', 'men', 'senior'] },
+      { id: 't-rft', type: 'blood', name: 'Kidney Function (RFT Basic)', sub: 'Creatinine, Urea, Uric Acid', price: 800, mrp: 1050, fasting: 'No fasting', reportTime: '6 hrs', tags: ['blood', 'all', 'senior'] },
+      { id: 't-lft', type: 'blood', name: 'Liver Function Test (LFT)', sub: 'Bilirubin, SGOT, SGPT', price: 1100, mrp: 1400, fasting: 'No fasting', reportTime: '6 hrs', tags: ['blood', 'all', 'men'] },
+      { id: 't-b12', type: 'blood', name: 'Vitamin B12 Level', sub: 'Nerves, energy & fatigue', price: 1100, mrp: 1450, fasting: 'No fasting', reportTime: '8 hrs', tags: ['blood', 'all', 'women', 'men'] }
+    ];
+    const RADIOLOGY_SCANS = [
+      { id: 'r-usg', type: 'radiology', name: 'Sonography (USG Abdomen)', sub: 'MD Radiologist • Dr. Anup Gupta Panel', price: 1200, mrp: 1500, prep: 'Full bladder & 4 hrs fasting', reportTime: 'Instant', tags: ['radiology', 'all'] },
+      { id: 'r-echo', type: 'radiology', name: '2D Echocardiography', sub: 'Cardiac valve & pumping scan', price: 1800, mrp: 2200, prep: 'No fasting required', reportTime: 'Instant', tags: ['radiology', 'all', 'senior', 'men'] },
+      { id: 'r-xray', type: 'radiology', name: 'Digital X-Ray (Chest PA)', sub: 'Low-dose HD digital film', price: 500, mrp: 650, prep: 'No special prep', reportTime: '15 mins', tags: ['radiology', 'all'] },
+      { id: 'r-doppler', type: 'radiology', name: 'Colour Doppler Scan', sub: 'Vascular & Pregnancy Doppler', price: 1800, mrp: 2300, prep: 'Carry old reports', reportTime: 'Instant', tags: ['radiology', 'all', 'women'] }
+    ];
+    const ALL_ITEMS = [...PACKAGES, ...BLOOD_TESTS, ...RADIOLOGY_SCANS];
+    const SLOTS = ['⚡ Express (< 60 Mins)', '🌅 7:00 – 9:00 AM', '☀️ 10:00 AM – 1:00 PM', '🌆 4:00 – 7:00 PM'];
+    const TRACK_STEPS = [
+      { title: 'Booking Confirmed', desc: 'Verified at Blessing Labs Indore desk' },
+      { title: 'Collector Assigned', desc: 'Rahul Verma en route for home sample' },
+      { title: 'Barcoded Sample Collected', desc: 'Sealed sterile vacutainer dispatched' },
+      { title: 'Processing at Reference Lab', desc: '30-A Sarvoday Nagar Automated Unit' },
+      { title: 'MD-Verified Report Ready', desc: 'Unlocked in Digital Report Locker' }
+    ];
+
+    let state = {
+      tab: 'home', lang: 'en', locality: 'Sapna Sangeeta', testFilter: 'all',
+      cart: [], coupon: null, slot: SLOTS[0], trackStep: 1,
+      orders: [{ id: 'BL-IND-4821', title: 'Complete Health Checkup (82+ Params)', meta: 'Home Collection • Sapna Sangeeta, Indore', total: 4500, date: 'Today' }]
+    };
+
+    const inCart = id => state.cart.some(i => i.id === id);
+
+    function renderHomePackages() {
+      document.getElementById('home-packages-list').innerHTML = PACKAGES.map(p => {
+        const added = inCart(p.id);
+        return `
+          <div class="rounded-2xl bg-white border border-borderline p-3 space-y-2">
+            <div class="flex justify-between items-start gap-2">
+              <div>
+                <span class="px-2 py-0.5 rounded bg-sky-50 text-brand text-[9.5px] font-extrabold">${p.params}</span>
+                <h3 class="text-xs font-extrabold text-navy mt-1">${p.name}</h3>
+                <p class="text-[10.5px] text-slate-500">⏱ ${p.fasting} • Report in ${p.reportTime}</p>
+              </div>
+              <div class="text-right">
+                <div class="text-sm font-extrabold text-navy tabular-nums">₹${p.price.toLocaleString('en-IN')}</div>
+                <div class="text-[10px] text-slate-400 line-through">₹${p.mrp.toLocaleString('en-IN')}</div>
+              </div>
+            </div>
+            <button onclick="toggleCart('${p.id}')" class="w-full py-2 rounded-xl text-xs font-extrabold ${added ? 'bg-emerald-50 text-emerald border border-emerald/30' : 'bg-brand text-white'}">${added ? '✓ Added to Cart' : '+ Add Package'}</button>
+          </div>`;
+      }).join('');
+    }
+
+    function renderHomeRadiology() {
+      document.getElementById('home-radiology-list').innerHTML = RADIOLOGY_SCANS.map(r => {
+        const added = inCart(r.id);
+        return `
+          <div class="shrink-0 w-56 rounded-2xl bg-white border border-borderline p-3 flex flex-col justify-between space-y-2">
+            <div>
+              <span class="px-2 py-0.5 rounded bg-sky-50 text-brand text-[9px] font-extrabold">MD RADIOLOGIST</span>
+              <h3 class="text-xs font-extrabold text-navy mt-1.5">${r.name}</h3>
+              <p class="text-[10px] text-amber-800 bg-amber-50 px-2 py-0.5 rounded mt-1 inline-block">${r.prep}</p>
+            </div>
+            <div class="flex items-center justify-between pt-2 border-t border-borderline">
+              <span class="text-sm font-extrabold text-navy tabular-nums">₹${r.price}</span>
+              <button onclick="toggleCart('${r.id}')" class="px-3 py-1.5 rounded-lg text-[11px] font-extrabold ${added ? 'bg-emerald-50 text-emerald border border-emerald/30' : 'bg-navy text-white'}">${added ? '✓ Added' : '+ Book'}</button>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    function renderTestsTab() {
+      const filters = [{k:'all',l:'All'},{k:'packages',l:'Packages'},{k:'blood',l:'Blood Tests'},{k:'radiology',l:'Radiology'},{k:'men',l:'Men'},{k:'women',l:'Women'},{k:'senior',l:'Seniors'}];
+      document.getElementById('tests-filter-pills').innerHTML = filters.map(f =>
+        `<button onclick="setTestFilter('${f.k}')" class="px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap ${state.testFilter===f.k?'bg-navy text-white':'bg-white text-slate-600 border border-borderline'}">${f.l}</button>`
+      ).join('');
+      const list = ALL_ITEMS.filter(i => state.testFilter === 'all' || i.tags.includes(state.testFilter));
+      document.getElementById('tests-catalog-list').innerHTML = list.map(item => {
+        const added = inCart(item.id);
+        return `
+          <div class="rounded-2xl bg-white border border-borderline p-3 flex items-center justify-between gap-3">
+            <div class="min-w-0">
+              <h3 class="text-xs font-extrabold text-navy truncate">${item.name}</h3>
+              <p class="text-[10.5px] text-slate-500 truncate">${item.params || item.sub}</p>
+              <p class="text-[10px] text-brand font-bold mt-1">⏱ ${item.reportTime} • ${item.fasting || item.prep}</p>
+            </div>
+            <div class="text-right shrink-0">
+              <div class="text-sm font-extrabold text-navy tabular-nums">₹${item.price.toLocaleString('en-IN')}</div>
+              <button onclick="toggleCart('${item.id}')" class="mt-1 px-3 py-1.5 rounded-xl text-[11px] font-extrabold ${added?'bg-emerald-50 text-emerald border border-emerald/30':'bg-brand text-white'}">${added?'✓ Added':'+ Add'}</button>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    function renderTrackTab() {
+      const active = state.orders[0];
+      document.getElementById('track-order-badge').textContent = `#${active.id}`;
+      document.getElementById('track-order-title').textContent = active.title;
+      document.getElementById('track-order-meta').textContent = active.meta;
+      document.getElementById('rep-order-id').textContent = active.id;
+      document.getElementById('track-step-pill').textContent = state.trackStep >= 4 ? 'Report Ready' : `Step ${state.trackStep + 1}/5`;
+      document.getElementById('track-steps-list').innerHTML = TRACK_STEPS.map((st, idx) => {
+        const done = idx <= state.trackStep;
+        return `<div class="flex items-start gap-3">
+          <div class="w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-extrabold shrink-0 ${done?'bg-emerald text-white':'bg-appbg text-slate-400 border border-borderline'}">${done?'✓':idx+1}</div>
+          <div><h4 class="text-xs font-extrabold ${done?'text-navy':'text-slate-400'}">${st.title}</h4><p class="text-[10.5px] text-slate-500">${st.desc}</p></div>
+        </div>`;
+      }).join('');
+    }
+
+    function renderProfileTab() {
+      document.getElementById('profile-address-text').textContent = `${state.locality}, Indore, MP`;
+      document.getElementById('profile-orders-list').innerHTML = state.orders.map(o =>
+        `<div class="p-2.5 rounded-xl bg-appbg border border-borderline flex justify-between items-center"><div class="min-w-0 pr-2"><p class="text-xs font-extrabold text-navy truncate">${o.title}</p><p class="text-[10px] text-slate-500">#${o.id} • ${o.date}</p></div><span class="text-xs font-extrabold text-brand">₹${o.total.toLocaleString('en-IN')}</span></div>`
+      ).join('');
+    }
+
+    function calcPayable() {
+      const sub = state.cart.reduce((s, i) => s + i.price, 0);
+      const disc = state.coupon ? Math.round(sub * state.coupon.pct / 100) : 0;
+      return Math.max(0, sub - disc);
+    }
+
+    function toggleCart(id) {
+      const idx = state.cart.findIndex(i => i.id === id);
+      if (idx > -1) { toast(`Removed ${state.cart[idx].name}`); state.cart.splice(idx, 1); }
+      else { const item = ALL_ITEMS.find(i => i.id === id); if (item) { state.cart.push(item); toast(`✓ Added ${item.name}`); } }
+      updateCartUI(); renderHomePackages(); renderHomeRadiology(); renderTestsTab();
+    }
+
+    function updateCartUI() {
+      const count = state.cart.length;
+      const payable = calcPayable();
+      const badge = document.getElementById('top-cart-badge');
+      badge.textContent = count; badge.classList.toggle('hidden', count === 0);
+      const bar = document.getElementById('sticky-cart-bar');
+      bar.classList.toggle('hidden', !(count > 0 && state.tab !== 'ai'));
+      document.getElementById('sticky-cart-count').textContent = count;
+      document.getElementById('sticky-cart-total').textContent = `₹${payable.toLocaleString('en-IN')}`;
+      document.getElementById('ck-payable').textContent = `₹${payable.toLocaleString('en-IN')}`;
+      document.getElementById('ck-items-list').innerHTML = state.cart.map(i =>
+        `<div class="flex justify-between items-center p-2.5 rounded-xl bg-appbg border border-borderline"><div><p class="text-xs font-bold text-navy">${i.name}</p><p class="text-[11px] font-extrabold text-brand">₹${i.price}</p></div><button onclick="toggleCart('${i.id}')" class="text-xs font-bold text-slate-400">✕</button></div>`
+      ).join('');
+    }
+
+    function renderCheckoutSlots() {
+      document.getElementById('ck-slots-grid').innerHTML = SLOTS.map((s, idx) =>
+        `<button type="button" onclick="selectCheckoutSlot(${idx})" class="py-2 px-2 rounded-xl text-[10.5px] font-bold text-left ${state.slot===s?'bg-sky-50 border-2 border-brand text-brand':'bg-appbg border border-borderline text-navy'}">${s}</button>`
+      ).join('');
+    }
+    function selectCheckoutSlot(idx) {
+      state.slot = SLOTS[idx];
+      renderCheckoutSlots();
+    }
+    function openCheckoutSheet() {
+      if (!state.cart.length) { toast('Add a test or package first'); switchTab('tests'); return; }
+      document.getElementById('ck-locality').value = state.locality;
+      renderCheckoutSlots();
+      updateCartUI();
+      document.getElementById('checkout-sheet').classList.remove('hidden');
+    }
+    function closeCheckoutSheet() { document.getElementById('checkout-sheet').classList.add('hidden'); }
+
+    function applyCheckoutCoupon() {
+      const code = document.getElementById('ck-coupon-input').value.trim().toUpperCase();
+      const msg = document.getElementById('ck-coupon-msg');
+      if (code === 'INDORE20') { state.coupon = { code, pct: 20 }; msg.textContent = '✓ 20% OFF applied!'; msg.className = 'text-[10.5px] font-bold text-emerald'; }
+      else { state.coupon = null; msg.textContent = 'Try INDORE20 for 20% off.'; msg.className = 'text-[10.5px] font-bold text-accent'; }
+      updateCartUI();
+    }
+
+    function confirmWhatsAppBooking() {
+      const name = document.getElementById('ck-name').value.trim();
+      const phone = document.getElementById('ck-phone').value.trim();
+      const loc = document.getElementById('ck-locality').value;
+      const addr = document.getElementById('ck-address').value.trim() || 'Indore';
+      if (!name || !/^\d{10}$/.test(phone)) return toast('Enter valid patient name & 10-digit mobile');
+      const orderId = 'BL-IND-' + Math.floor(1000 + Math.random() * 9000);
+      const payable = calcPayable();
+      const itemsText = state.cart.map(i => `${i.name} (₹${i.price})`).join(', ');
+      state.orders.unshift({ id: orderId, title: state.cart[0].name + (state.cart.length > 1 ? ` + ${state.cart.length - 1} more` : ''), meta: `Home Collection • ${loc} • ${state.slot}`, total: payable, date: 'Just now' });
+      state.trackStep = 0;
+      const wa = encodeURIComponent(`*New Booking — Blessing Labs Indore*\nOrder: ${orderId}\nPatient: ${name} (${phone})\nAddress: ${addr}, ${loc}\nSlot: ${state.slot}\nTests: ${itemsText}\nPayable: ₹${payable}`);
+      const waUrl = `https://wa.me/917880002488?text=${wa}`; const w = window.open(waUrl, '_blank'); if (!w) window.location.href = waUrl;
+      state.cart = []; state.coupon = null;
+      closeCheckoutSheet(); updateCartUI(); renderHomePackages(); renderHomeRadiology(); renderTestsTab(); renderTrackTab(); renderProfileTab(); switchTab('track');
+      toast(`✓ Booking ${orderId} confirmed!`);
+    }
+
+    function resetAiChat() {
+      document.getElementById('ai-chat-messages').innerHTML = '';
+      appendAiMsg('assistant', 'Namaste! Main **Blessing AI** hoon. Aap test rates, fasting/sonography preparation ya packages ke baare me pooch sakte hain.', ['pkg-general', 'pkg-complete']);
+    }
+    function appendAiMsg(role, text, recIds = []) {
+      const box = document.getElementById('ai-chat-messages');
+      const isUser = role === 'user';
+      const safeText = String(text).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+      const fmt = safeText.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>').replace(/\n/g, '<br/>');
+      const cards = (!isUser && recIds.length) ? `<div class="mt-2 space-y-1.5">${recIds.map(id => {
+        const it = ALL_ITEMS.find(x => x.id === id); if (!it) return '';
+        return `<div class="p-2 rounded-xl bg-appbg border border-borderline flex justify-between items-center"><div><p class="text-[11px] font-extrabold text-navy">${it.name}</p><p class="text-[10.5px] font-bold text-brand">₹${it.price}</p></div><button onclick="toggleCart('${id}')" class="px-2.5 py-1 rounded-lg bg-brand text-white text-[10.5px] font-extrabold">+ Add</button></div>`;
+      }).join('')}</div>` : '';
+      const d = document.createElement('div');
+      d.className = `flex ${isUser ? 'justify-end' : 'justify-start'}`;
+      d.innerHTML = `<div class="max-w-[88%] rounded-2xl px-3 py-2.5 text-xs ${isUser ? 'bg-navy text-white' : 'bg-white border border-borderline text-slate-700'}">${fmt}${cards}</div>`;
+      box.appendChild(d); box.scrollTop = box.scrollHeight;
+    }
+    function handleAiForm(e) { e.preventDefault(); const inp = document.getElementById('ai-chat-input'); const t = inp.value.trim(); if (!t) return; inp.value = ''; sendAiPrompt(t); }
+    function sendAiPrompt(q) {
+      appendAiMsg('user', q);
+      const s = q.toLowerCase();
+      if (s.includes('thakan') || s.includes('kamzori')) appendAiMsg('assistant', '**Thakan aur kamzori** ke liye **CBC (₹300)**, **Thyroid Profile (₹700)** aur **Vitamin B12 (₹1,100)** sabse useful checks hain.', ['t-cbc', 't-b12']);
+      else if (s.includes('thyroid') || s.includes('sugar')) appendAiMsg('assistant', 'Blessing Labs Indore me **Fasting Sugar ₹100**, **TSH ₹350**, aur **Complete Thyroid Profile ₹700** me available hai.', ['t-fbs', 't-thyroid']);
+      else if (s.includes('sonography') || s.includes('usg')) appendAiMsg('assistant', '**Sonography Prep:** Scan se 4 ghante pehle khali pet rahein aur 1 ghante pehle 3–4 glass paani peeyein. Rate: **₹1,200** (MD Radiologist).', ['r-usg']);
+      else if (s.includes('parent') || s.includes('full body')) appendAiMsg('assistant', 'Parents ke liye **General Health Checkup (₹2,000)** ya **Complete Health Checkup (₹4,500)** best hai.', ['pkg-general', 'pkg-complete']);
+      else if (s.includes('report') || s.includes('hba1c')) appendAiMsg('assistant', '**Smart Report Summary:** Hemoglobin (14.6) aur TSH (2.2) normal hain. HbA1c (6.0%) borderline hai aur Vitamin B12 (182) low hai — please doctor se discuss karein.', ['t-b12']);
+      else appendAiMsg('assistant', 'Aap 60-minute free home collection ke sath Pathology ya centre par Sonography/2D Echo book kar sakte hain. Helpline: **+91 78800 02488**.', ['pkg-general', 'r-usg']);
+    }
+    function explainReportWithAI() { closeSmartReportModal(); switchTab('ai'); sendAiPrompt('Meri report summary explain karein (HbA1c 6.0%, B12 182)'); }
+
+    function switchTab(tab) {
+      state.tab = tab;
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+      document.getElementById(`tab-${tab}`).classList.remove('hidden');
+      document.querySelectorAll('.nav-btn').forEach(b => {
+        const active = b.dataset.tab === tab;
+        b.className = active ? 'nav-btn flex flex-col items-center py-1 rounded-xl text-brand bg-sky-50 font-extrabold' : 'nav-btn flex flex-col items-center py-1 rounded-xl text-slate-500 font-semibold';
+      });
+      updateCartUI(); window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    function openTestsWithFilter(f) { state.testFilter = f; renderTestsTab(); switchTab('tests'); }
+    function setTestFilter(f) { state.testFilter = f; renderTestsTab(); }
+    function clearHomeSearch() { document.getElementById('home-search-input').value = ''; document.getElementById('home-search-clear').classList.add('hidden'); document.getElementById('home-search-results').classList.add('hidden'); }
+    function simulateNextTrackStep() { if (state.trackStep < 4) { state.trackStep++; renderTrackTab(); } else toast('Report Ready! Tap View Smart Report.'); }
+    function resetTrackSteps() { state.trackStep = 0; renderTrackTab(); }
+    function openLocalityModal() { document.getElementById('locality-modal').classList.remove('hidden'); }
+    function closeLocalityModal() { document.getElementById('locality-modal').classList.add('hidden'); }
+    function selectLocality(loc) { state.locality = loc; document.getElementById('top-locality-label').textContent = loc; renderProfileTab(); closeLocalityModal(); toast(`Locality: ${loc}, Indore`); }
+    function openRxModal() { document.getElementById('rx-modal').classList.remove('hidden'); }
+    function closeRxModal() { document.getElementById('rx-modal').classList.add('hidden'); }
+    function handleRxPreview(e) { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = ev => { document.getElementById('rx-preview-img').src = ev.target.result; document.getElementById('rx-file-name').textContent = f.name; document.getElementById('rx-empty-state').classList.add('hidden'); document.getElementById('rx-preview-box').classList.remove('hidden'); }; r.readAsDataURL(f); }
+    function submitRxUpload() { const m = document.getElementById('rx-mobile').value.trim(); if (!/^\d{10}$/.test(m)) return toast('Enter valid 10-digit mobile'); const rxUrl = `https://wa.me/917880002488?text=${encodeURIComponent('Prescription upload from ' + m + ' (' + state.locality + ', Indore)')}`; const w = window.open(rxUrl, '_blank'); if (!w) window.location.href = rxUrl; closeRxModal(); }
+    function openSmartReportModal() { document.getElementById('smart-report-modal').classList.remove('hidden'); }
+    function closeSmartReportModal() { document.getElementById('smart-report-modal').classList.add('hidden'); }
+    const I18N = {
+      en: {
+        heroTag: 'Apne Indore ki Apni Lab',
+        heroTitle: 'Fast & Accurate Pathology, Sonography, 2D Echo & X-Ray',
+        ctaBookBlood: 'Book Blood Test',
+        ctaUploadRx: '📄 Upload Prescription',
+        packagesTitle: 'Popular Health Packages',
+        radTitle: 'Radiology & Imaging Hub'
+      },
+      hi: {
+        heroTag: 'अपने इन्दौर की अपनी लैब',
+        heroTitle: 'तेज़ और सटीक पैथोलॉजी, सोनोग्राफी, 2D इको व एक्स-रे',
+        ctaBookBlood: 'ब्लड टेस्ट बुक करें',
+        ctaUploadRx: '📄 पर्चा (Rx) अपलोड करें',
+        packagesTitle: 'लोकप्रिय हेल्थ पैकेज',
+        radTitle: 'सोनोग्राफी, 2D इको और एक्स-रे'
+      }
+    };
+    function toggleLanguage() {
+      state.lang = state.lang === 'en' ? 'hi' : 'en';
+      const dict = I18N[state.lang];
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const k = el.getAttribute('data-i18n');
+        if (dict[k]) el.textContent = dict[k];
+      });
+      const lb = document.getElementById('lang-btn'); if (lb) lb.textContent = state.lang === 'hi' ? 'हिन्दी' : 'EN/हिं'; toast(state.lang === 'hi' ? 'हिन्दी मोड चालू' : 'English mode ON');
+    }
+    let toastTimer;
+    function toast(msg) { const el = document.getElementById('toast'); el.textContent = msg; el.classList.remove('hidden'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.add('hidden'), 2200); }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      document.getElementById('locality-grid').innerHTML = INDORE_LOCALITIES.map(loc => `<button onclick="selectLocality('${loc}')" class="p-2.5 rounded-xl bg-appbg border border-borderline text-xs font-bold text-navy text-left">📍 ${loc}</button>`).join('');
+      document.getElementById('ck-locality').innerHTML = INDORE_LOCALITIES.map(loc => `<option value="${loc}">${loc}</option>`).join('');
+      renderHomePackages(); renderHomeRadiology(); renderTestsTab(); renderTrackTab(); renderProfileTab(); updateCartUI(); resetAiChat();
+      document.getElementById('home-search-input').addEventListener('input', e => {
+        const q = e.target.value.trim().toLowerCase();
+        document.getElementById('home-search-clear').classList.toggle('hidden', !q);
+        const box = document.getElementById('home-search-results');
+        if (!q) { box.classList.add('hidden'); return; }
+        const hits = ALL_ITEMS.filter(i => i.name.toLowerCase().includes(q) || (i.sub && i.sub.toLowerCase().includes(q))).slice(0, 6);
+        box.classList.remove('hidden');
+        box.innerHTML = hits.length ? hits.map(h => `<div class="p-2.5 flex justify-between items-center"><div><p class="text-xs font-extrabold text-navy">${h.name}</p><p class="text-[10.5px] font-bold text-brand">₹${h.price}</p></div><button onclick="toggleCart('${h.id}')" class="px-2.5 py-1 rounded-lg bg-brand text-white text-[10.5px] font-extrabold">+ Add</button></div>`).join('') : '<div class="p-3 text-xs text-slate-500 text-center">No match found.</div>';
+      });
+    });
+  </script>
+</body>
+</html>
